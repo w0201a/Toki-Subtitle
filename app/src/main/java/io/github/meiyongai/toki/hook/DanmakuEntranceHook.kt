@@ -49,7 +49,22 @@ internal object DanmakuEntranceHook {
         val rule = CleanViewGate.Owner(hiddenVisibility = View.GONE)
         val roots = WeakHashMap<Any, Set<View>>()
         val main = Handler(Looper.getMainLooper())
-        fun refresh() { gate.replace(rule, roots.values.flatten().toSet()); gate.refresh() }
+        val opacity = HostLayoutOpacity.acquire(module, FEATURE)
+        val element = LayoutElement.DANMAKU_ENTRANCE
+        val bound = WeakHashMap<View, Unit>()
+        fun refresh() {
+            val views = roots.values.flatten().toSet()
+            bound.keys.toList().filterNot { it in views }.forEach {
+                opacity?.bind(it, null, owner = FEATURE)
+                bound.remove(it)
+            }
+            views.filterNot { it in bound }.forEach {
+                opacity?.bind(it, element.group, element, FEATURE)
+                bound[it] = Unit
+            }
+            gate.replace(rule, views)
+            gate.refresh()
+        }
         HostViewVisibility.acquire(module, FEATURE)
         for (method in contracts.map { it.created }.distinct()) {
             module.trackHook(FEATURE, method, requiresConfiguration = false).intercept { chain ->

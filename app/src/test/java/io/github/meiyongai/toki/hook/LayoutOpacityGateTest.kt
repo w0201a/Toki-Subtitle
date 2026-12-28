@@ -73,6 +73,29 @@ class LayoutOpacityGateTest {
         assertEquals(1f, transition(child), 0.001f)
     }
 
+    @Test fun brightFollowCanOverrideAnInvisibleAvatarAndAllWritesRestore() {
+        val context = RuntimeEnvironment.getApplication()
+        val avatar = FrameLayout(context)
+        val icon = View(context)
+        val follow = View(context)
+        avatar.addView(icon); avatar.addView(follow)
+        val gate = LayoutOpacityGate()
+        val face = io.github.meiyongai.toki.subtitle.model.LayoutElement.AVATAR
+        val button = io.github.meiyongai.toki.subtitle.model.LayoutElement.FOLLOW
+        gate.configure(LayoutOpacityPlan(factors(.5f), mapOf(face to 0f, button to 1f)))
+        gate.bind(avatar, face.group, face)
+        gate.bind(follow, button.group, button)
+        assertEquals(1f, transition(avatar))
+        assertEquals(0f, transition(icon))
+        assertEquals(1f, transition(follow))
+        gate.setter.invoke(icon, gate.alpha(icon, .65f))
+        gate.bind(follow, null)
+        assertEquals(.65f, transition(icon))
+        assertEquals(0f, transition(avatar))
+        gate.close()
+        assertEquals(1f, transition(avatar))
+    }
+
     /** 单独调节透明度也能安装布局功能；非法配置不得进入运行时。无参数、无返回。Callers: JUnit。 */
     @Test fun opacityAloneActivatesLayoutAndValidatesRange() {
         for (group in LayoutGroup.entries) {

@@ -13,6 +13,15 @@ object LayoutCleanupHook {
     private const val FEATURE = "LayoutCleanupHook"
     private val owners = LayoutElement.entries.associateWith { CleanViewGate.Owner(hiddenVisibility = View.GONE) }
     private val bindings = WeakHashMap<View, LayoutElement>()
+    private val reported = mutableMapOf<LayoutElement, Pair<Boolean, Int>>()
+    /** Only record the two control states, with no screen or account data. Runs under the gate lock. */
+    private fun reportControl(view: View, element: LayoutElement) {
+        if (element != LayoutElement.FOLLOW && element != LayoutElement.BOTTOM_CREATE) return
+        val state = owners.getValue(element).clean to view.visibility
+        if (reported.put(element, state) != state) {
+            android.util.Log.i("TokiLayout", "control=${element.name} hidden=${state.first} visibility=${state.second}")
+        }
+    }
     private val gate get() = HostViewVisibility.gate
     private var opacity: LayoutOpacityGate? = null
 
@@ -26,12 +35,13 @@ object LayoutCleanupHook {
      */
     private fun bind(view: View, element: LayoutElement?, group: LayoutGroup? = element?.group) = synchronized(gate) {
         val previous = bindings.remove(view)
-        checkNotNull(opacity).bind(view, group)
+        opacity?.bind(view, group, element, FEATURE)
         if (previous != null && previous != element) gate.unbind(owners.getValue(previous), view)
         if (element != null) {
             bindings[view] = element
             gate.bind(owners.getValue(element), view)
             gate.refresh(view)
+            reportControl(view, element)
         }
     }
 
@@ -166,31 +176,22 @@ object LayoutCleanupHook {
         val avatar = loader.loadClass("com.ss.android.ugc.aweme.feed.assem.avatar.FeedAvatarDefaultAssem")
         val follow = avatar.declaredFields.single { it.type == ViewGroup::class.java }.apply { isAccessible = true }
         val avatarCreated = avatar.getMethod("onViewCreated", View::class.java)
-        val opacityGate = LayoutOpacityGate()
+        val opacityGate = HostLayoutOpacity.acquire(module, FEATURE)
         opacity = opacityGate
         HostViewVisibility.acquire(module, FEATURE)
         HookRuntime.onDispose(FEATURE) {
-            opacityGate.close()
             opacity = null
             owners.values.forEach(gate::detach)
             synchronized(gate) { bindings.clear() }
             tags.clear()
         }
         HookRuntime.subscribe(FEATURE) { snapshot ->
-            opacityGate.configure(LayoutGroup.entries.associateWith { group ->
-                if (snapshot?.boolean(group.opacityEnabledKey) == true)
-                    checkNotNull(snapshot.string(group.opacityKey, "100")).toInt() / 100f else 1f
-            })
             owners.forEach { (element, owner) ->
                 owner.clean = LayoutCleanupPolicy.hidden(element, snapshot)
             }
             gate.refresh()
+            bindings.forEach { (view, element) -> reportControl(view, element) }
             if (snapshot != null) HookRuntime.appliedConfiguration(FEATURE, snapshot)
-        }
-        module.trackHook(FEATURE, opacityGate.setter, requiresConfiguration = false).intercept { chain ->
-            val requested = chain.args[0] as Float
-            val effective = opacityGate.alpha(chain.thisObject as View, requested)
-            if (effective == requested) chain.proceed() else chain.proceed(arrayOf(effective))
         }
         module.trackHook(FEATURE, top, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
@@ -201,7 +202,7 @@ object LayoutCleanupHook {
         }
         module.trackHook(FEATURE, topStripCreated, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
-            opacityGate.bind(topStripView.get(chain.thisObject) as View, LayoutGroup.TOP)
+            opacityGate?.bind(topStripView.get(chain.thisObject) as View, LayoutGroup.TOP, owner = FEATURE)
             result
         }
         module.trackHook(FEATURE, toolbar, requiresConfiguration = false).intercept { chain ->
@@ -212,13 +213,19 @@ object LayoutCleanupHook {
         }
         module.trackHook(FEATURE, dataConstructor, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
-            tags[checkNotNull(chain.thisObject)] = chain.args[1] as String
+            val data = chain.thisObject
+            val tag = chain.args[1] as? String
+            if (data != null && !tag.isNullOrBlank()) tags[data] = tag
             result
         }
         module.trackHook(FEATURE, bottom, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
-            val tag = checkNotNull(tags[chain.args[0]]) { "底栏控件未经过原生标签初始化" }
-            bind(chain.thisObject as View, LayoutElement.navigation(LayoutGroup.BOTTOM, tag))
+            val tag = chain.args[0]?.let { tags[it] }
+            val element = LayoutCleanupPolicy.bottomElement(tag)
+            val bound = LayoutCleanupPolicy.bindIfPresent(chain.thisObject as? View, element) { view, item ->
+                bind(view, item)
+            }
+            if (!bound) HookRuntime.count(FEATURE, if (tag == null) "底栏控件缺少标签" else "底栏控件未匹配")
             result
         }
         for (method in components.map { it.first }.distinct()) {
@@ -236,7 +243,11 @@ object LayoutCleanupHook {
         }
         module.trackHook(FEATURE, avatarCreated, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
-            bind(checkNotNull(follow.get(chain.thisObject) as? View), LayoutElement.FOLLOW)
+            val target = chain.thisObject?.let { follow.get(it) as? View }
+            val bound = LayoutCleanupPolicy.bindIfPresent(target, LayoutElement.FOLLOW) { view, item ->
+                bind(view, item)
+            }
+            if (!bound) HookRuntime.count(FEATURE, "头像暂无关注控件")
             result
         }
         HookRuntime.install("LayoutNavigation") { LayoutNavigationHook.init(module, loader) }

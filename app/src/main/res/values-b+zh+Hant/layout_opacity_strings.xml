@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layout_opacity_group">分區不透明度</string>
+    <string name="layout_opacity_inherited">繼承的不透明度</string>
+    <string name="layout_opacity_adjust">調整</string>
+    <string name="layout_opacity_reset">還原繼承值</string>
+    <string name="layout_opacity_pin">固定目前百分比</string>
+    <string name="layout_opacity_error">無法儲存不透明度，請再試一次。</string>
+</resources>

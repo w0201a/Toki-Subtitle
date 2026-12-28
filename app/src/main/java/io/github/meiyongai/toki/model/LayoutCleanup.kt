@@ -91,6 +91,17 @@ enum class LayoutElement(val group: LayoutGroup, val title: Int, val tag: String
     ACTIVITIES(LayoutGroup.SIDE, R.string.layout_activities);
 
     val key: String = "layout_hide_" + name.lowercase(java.util.Locale.ROOT)
+    val opacityKey = "layout_item_opacity_" + name.lowercase(java.util.Locale.ROOT)
+    val opacityEnabledKey = "${opacityKey}_enabled"
+
+    // Minis uses a service availability rule. No verified visual root is exposed by that service.
+    val supportsOpacity: Boolean get() = this != MINIS
+    val opacityParent: LayoutElement? get() = when (this) {
+        BOTTOM_SEARCH_RECOMMENDATIONS -> SEARCH_LABEL
+        VIDEO_TEMPLATE -> CREATION_BUTTONS
+        ANCHOR_EFFECT, ANCHOR_CAPCUT, ANCHOR_AI, ANCHOR_PHOTO, ANCHOR_OTHER_TEMPLATE -> VIDEO_TEMPLATE
+        else -> aggregate
+    }
 
 
     /** A legacy aggregate still includes its inspected individual components. */

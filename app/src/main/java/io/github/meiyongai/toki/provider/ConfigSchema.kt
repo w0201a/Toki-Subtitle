@@ -2,6 +2,14 @@ package io.github.meiyongai.toki.subtitle.provider
 
 /** 功能开关、默认值与配置文件校验的共同定义，不包含诊断或宿主缓存。 */
 object ConfigSchema {
+    private val opacityElements = io.github.meiyongai.toki.subtitle.model.LayoutElement.entries.filter { it.supportsOpacity }
+    private val opacityKeys = (io.github.meiyongai.toki.subtitle.model.LayoutGroup.entries.map { it.opacityKey } +
+        opacityElements.map { it.opacityKey }).toSet()
+    private val templateOpacity = io.github.meiyongai.toki.subtitle.hook.TemplateAnchorPolicy.controls +
+        io.github.meiyongai.toki.subtitle.model.LayoutElement.VIDEO_TEMPLATE
+    private val independentOpacity = templateOpacity + setOf(
+        io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE,
+        io.github.meiyongai.toki.subtitle.model.LayoutElement.QUICK_COMMENT)
     val publicMediaDirectories = setOf("DCIM", "Movies", "Pictures", "Music", "Download",
         "Documents", "Alarms", "Audiobooks", "Notifications", "Podcasts", "Ringtones")
     val featureSwitches: Map<String, List<String>> = linkedMapOf(
@@ -25,17 +33,21 @@ object ConfigSchema {
         "AutoCleanModeHook" to listOf("clean_mode_on_play"),
         "SharePanelCleanupHook" to io.github.meiyongai.toki.subtitle.model.SharePanelItem.entries.map { it.key } +
             io.github.meiyongai.toki.subtitle.model.SharePanelPolicy.CUSTOM_ENABLED,
-        "DanmakuEntranceHook" to listOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE.key),
-        "QuickCommentCleanupHook" to listOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.QUICK_COMMENT.key),
+        "DanmakuEntranceHook" to listOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE.key,
+            io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE.opacityEnabledKey),
+        "QuickCommentCleanupHook" to listOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.QUICK_COMMENT.key,
+            io.github.meiyongai.toki.subtitle.model.LayoutElement.QUICK_COMMENT.opacityEnabledKey),
         "TemplateCleanupHook" to listOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.VIDEO_TEMPLATE.key) +
-            io.github.meiyongai.toki.subtitle.hook.TemplateAnchorPolicy.controls.map { it.key },
+            io.github.meiyongai.toki.subtitle.hook.TemplateAnchorPolicy.controls.map { it.key } +
+            templateOpacity.map { it.opacityEnabledKey },
         "PageCleanupHook" to io.github.meiyongai.toki.subtitle.model.PageCleanupItem.entries.map { it.key },
         "LayoutCleanupHook" to io.github.meiyongai.toki.subtitle.model.LayoutElement.entries
             .filter { it !in setOf(io.github.meiyongai.toki.subtitle.model.LayoutElement.QUICK_COMMENT,
                 io.github.meiyongai.toki.subtitle.model.LayoutElement.VIDEO_TEMPLATE,
                 io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE) &&
                 it !in io.github.meiyongai.toki.subtitle.hook.TemplateAnchorPolicy.controls }.map { it.key } +
-            io.github.meiyongai.toki.subtitle.model.LayoutGroup.entries.map { it.opacityEnabledKey },
+            io.github.meiyongai.toki.subtitle.model.LayoutGroup.entries.map { it.opacityEnabledKey } +
+            opacityElements.filterNot { it in independentOpacity }.map { it.opacityEnabledKey },
         "ImmersiveFullScreenHook" to listOf("immersive_full_screen"),
         "LiveSwipeLockHook" to listOf("live_swipe_lock_enabled"),
         "HdrPlaybackHook" to listOf("hdr_playback_disabled"),
@@ -62,7 +74,7 @@ object ConfigSchema {
         "video_duration_alert_threshold", "feed_filter_keywords_json", "video_fit_mode", "video_fill_zoom_percent",
         "offline_comment_display_mode", "offline_comment_cache_limit", "offline_comment_reply_limit", "offline_comment_thread_reply_limit") +
         rangePrefixes.flatMap { listOf("${it}_min", "${it}_max") } +
-        io.github.meiyongai.toki.subtitle.model.LayoutGroup.entries.map { it.opacityKey }
+        opacityKeys
     private val subtitleKeys = setOf("subtitle_size", "subtitle_x", "subtitle_y", "subtitle_font", "subtitle_font_asset", "subtitle_font_asset_name", "subtitle_weight", "subtitle_color", "subtitle_background", "subtitle_background_mode") +
         io.github.meiyongai.toki.subtitle.model.SubtitleAppearance.defaults.keys
     val keys: Set<String> = booleanDefaults.keys + stringKeys + subtitleKeys
@@ -89,7 +101,7 @@ object ConfigSchema {
                 continue
             }
             require(value is String) { "$key 必须为字符串" }
-            if (io.github.meiyongai.toki.subtitle.model.LayoutGroup.entries.any { it.opacityKey == key }) {
+            if (key in opacityKeys) {
                 require(value.toIntOrNull() in 0..100) { "$key 必须为 0 至 100 的整数" }
             }
             require(value.length <= if (key == "feed_filter_keywords_json") 131072 else 4096) { "$key 内容过长" }
