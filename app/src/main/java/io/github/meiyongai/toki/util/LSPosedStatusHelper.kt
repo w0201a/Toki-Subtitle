@@ -64,6 +64,14 @@ object LSPosedStatusHelper {
         XposedServiceHelper.registerListener(object : XposedServiceHelper.OnServiceListener {
             /** 发布当前完整配置并更新激活信息。@param service 框架连接。@return Unit。Callers: XposedServiceHelper。 */
             override fun onServiceBind(service: XposedService) {
+                // Validate this candidate before replacing a working connection. Marketing versions
+                // (LSPatch 0.8 / 1.2) are not libxposed service API numbers.
+                try {
+                    FrameworkServiceCapabilities.requireConfigurationService(service.apiVersion, service.frameworkProperties)
+                } catch (error: Exception) {
+                    android.util.Log.w("TokiFramework", "Ignoring incompatible companion configuration service", error)
+                    return
+                }
                 connection.bind(service) {
                     try {
                         // Read remote metadata before claiming a live connection; dead Binder calls can throw.

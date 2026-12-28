@@ -30,18 +30,24 @@ internal object HostNativeIndex {
      * @return 唯一结果或明确的未匹配原因；原生失败直接传播。
      * Callers: HostSymbols.prepare。
      */
-    fun scan(paths: List<String>, rules: String, progress: HostDexIndex.ProgressListener): Properties {
+    @JvmOverloads
+    fun scan(paths: List<String>, rules: String, boundedPreview: Boolean = false, progress: HostDexIndex.ProgressListener): Properties {
         library
         val selected = HostDexIndex.Candidates(linkedSetOf(), linkedSetOf(), linkedSetOf(), linkedSetOf())
         val methods = methodQueries(rules).map { selected.methods() to it } + relationQueries(rules, selected)
         val classes = classQueries(rules)
-        val totalQueries = paths.size * (methods.size + classes.size)
+        // Only the independent preview uses batches. The live host keeps its original query scope.
+        val units = if (boundedPreview) paths.flatMap { path ->
+            ZipFile(path).use { apk -> previewBatches(apk).map { path to it } }
+        } else paths.map { it to emptyList<String>() }
+        check(units.isNotEmpty())
+        val totalQueries = units.size * (methods.size + classes.size)
         var completed = 0
-        for (path in paths) {
-            val hasCode = ZipFile(path).use { apk -> apk.entries().asSequence().any {
+        for ((path, batch) in units) {
+            val hasCode = batch.isNotEmpty() || ZipFile(path).use { apk -> apk.entries().asSequence().any {
                 it.name.matches(Regex("classes(?:[2-9]|[1-9][0-9]+)?\\.dex"))
             } }
-            if (hasCode) DexKitBridge.create(path).use { bridge ->
+            if (hasCode) (if (batch.isEmpty()) DexKitBridge.create(path) else openBatch(path, batch)).use { bridge ->
                 for ((types, query) in methods) {
                     bridge.findMethod(FindMethod().matcher(query)).forEach {
                         types.add(it.descriptor.substringBefore("->"))
@@ -58,6 +64,39 @@ internal object HostNativeIndex {
         return HostDexIndex.scan(paths, rules, { done, total ->
             progress.onProgress(totalQueries + (done.toLong() * totalQueries / total).toInt(), totalQueries * 2)
         }, selected)
+    }
+
+    /** Limit temporary Java bytes and release the native search index before reading the next batch. */
+    internal fun previewBatches(apk: ZipFile, limit: Long = previewBudget()): List<List<String>> {
+        val batches = mutableListOf<MutableList<String>>()
+        var size = 0L
+        val pattern = Regex("classes(?:[2-9]|[1-9][0-9]+)?\\.dex")
+        for (entry in apk.entries().asSequence()) {
+            if (!pattern.matches(entry.name)) continue
+            require(entry.size in 1..limit) { "Use streaming verification for an oversized DEX" }
+            if (batches.isEmpty() || size + entry.size > limit) {
+                batches.add(mutableListOf())
+                size = 0
+            }
+            batches.last().add(entry.name)
+            size += entry.size
+        }
+        return batches
+    }
+
+    private fun previewBudget() = minOf(24L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 8)
+
+    private fun openBatch(path: String, names: List<String>): DexKitBridge = ZipFile(path).use { apk ->
+        var remaining = previewBudget()
+        val bytes = names.map { name ->
+            val entry = checkNotNull(apk.getEntry(name))
+            require(entry.size in 1..remaining)
+            remaining -= entry.size
+            ByteArray(entry.size.toInt()).also { data ->
+                java.io.DataInputStream(apk.getInputStream(entry)).use { it.readFully(data) }
+            }
+        }
+        DexKitBridge.create(bytes.toTypedArray())
     }
 
     /** Native count filters are necessary conditions only; Java still verifies complete structures. */

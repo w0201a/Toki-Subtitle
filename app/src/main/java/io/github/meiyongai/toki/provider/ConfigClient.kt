@@ -33,6 +33,18 @@ object ConfigClient {
     private var connectionChanged: (() -> Unit)? = null
     private val store = ConfigStore(::notifyChanged) { Log.e("TokiConfig", "配置连接或同步失败", it) }
     private val reload = Runnable { store.reloadHost() }
+    private var managerResolver: android.content.ContentResolver? = null
+    private val notifyLocalHost = Runnable {
+        try {
+            managerResolver?.notifyChange(LocalHostPreferences.URI, null, false)
+        } catch (error: RuntimeException) {
+            Log.w("TokiConfig", "Local settings notification failed: " + error.javaClass.simpleName)
+        }
+    }
+    private fun managerUpdated() {
+        main.removeCallbacks(notifyLocalHost)
+        main.post(notifyLocalHost)
+    }
     // SharedPreferences 对监听器持有弱引用，此处必须持有进程级强引用。
     private val preferenceListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         main.removeCallbacks(reload)
@@ -67,6 +79,7 @@ object ConfigClient {
         if (initialized) return
         check(!host && context.packageName == "io.github.meiyongai.toki.subtitle") { "宿主必须通过框架初始化配置" }
         store.attachLocal(context.getSharedPreferences(ConfigStore.LOCAL_NAME, Context.MODE_PRIVATE))
+        managerResolver = (context.applicationContext ?: context).contentResolver
         initialized = true
     }
 
@@ -246,14 +259,18 @@ object ConfigClient {
     fun putValues(context: Context, values: Map<String, Any>) { init(context); updateAndMirror(values) }
     private fun updateAndMirror(values: Map<String, Any?>, replace: Boolean = false): Long {
         val revision = store.update(values, replace)
-        if (host) HostSettingsMirror.kick()
+        if (host) HostSettingsMirror.kick() else managerUpdated()
         return revision
     }
     internal fun queueUnsyncedHostValues() { if (host) store.queueUnsyncedHostValues() }
     /** Only the authenticated provider in the standalone manager may apply a host patch. */
     internal fun applyHostPatch(context: Context, patch: HostSettingsPatch): Long {
         init(context); check(!host)
-        return store.applyHostPatch(patch)
+        return store.applyHostPatch(patch).also { managerUpdated() }
+    }
+    internal fun localHostSnapshot(context: Context, target: String): android.os.Bundle {
+        init(context)
+        return store.localHostSnapshot(target)
     }
     /** Read back the actual framework publication or current host-private overrides. */
     fun deliveryConfirmed(values: Map<String, Any>): Boolean = store.deliveryConfirmed(values)

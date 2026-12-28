@@ -78,7 +78,7 @@ internal class LayoutOpacityGate : View.OnAttachStateChangeListener, View.OnLayo
     }
 
     @Synchronized private fun refresh() {
-        if (applying) return
+        if (applying || applied.isEmpty() && plan.items.isEmpty() && plan.groups.values.all { it == 1f }) return
         val requested = targets.mapValues { (_, rules) ->
             // An inspected anchor is more specific than a generic template root.
             val target = rules.values.firstOrNull { it.element in TemplateAnchorPolicy.controls } ?: rules.values.last()

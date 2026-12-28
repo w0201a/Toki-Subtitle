@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_mixed_loaders">Multiple loaders detected</string>
+    <string name="host_mixed_loaders_details">This TikTok package contains both NPatch and LSPatch files. The package alone cannot confirm which loader started.</string>
+    <string name="host_build_current">TikTok is running the same Toki build as this app.</string>
+    <string name="host_build_different">TikTok is running a different Toki build. Check again after TikTok next starts.</string>
+    <string name="host_build_unknown">TikTok responded without enough information to verify the Toki build.</string>
+    <string name="host_local_mode">LSPatch · Integrated mode</string>
+    <string name="host_local_module_differs">TikTok contains a different copy of Toki. Updating this app or running adaptation again leaves that copy unchanged. Comment translation fixes may be unavailable.</string>
+    <string name="host_local_mode_details">TikTok includes a copy of Toki. You can change settings here. Updating this app leaves the embedded module unchanged.</string>
+    <string name="host_framework_connected">Framework connected · Settings synced</string>
+    <string name="host_framework_sync_pending">Framework connected · Sync pending</string>
+    <string name="host_runtime_checking">Checking for a response from TikTok…</string>
+    <string name="host_runtime_loaded">TikTok has loaded Toki. Check Feature status for individual results.</string>
+    <string name="host_runtime_waiting">No reply from TikTok. Open it and return here to verify that Toki loaded.</string>
+    <string name="host_runtime_direct_dex">No reply from TikTok. If it is already open, LSPatch direct DEX mode may have caused a Kotlin conflict before Toki could load. A rescan cannot fix a loader failure.</string>
+    <string name="host_preview_action">Check installed code in Toki (read only)</string>
+    <string name="host_preview_progress">Checking core rules in Toki · %1$d%%</string>
+    <string name="host_preview_result">%1$d of %2$d core rules matched the installed APK. This read-only check does not test extensions, change TikTok, or confirm that features are active.</string>
+    <string name="host_preview_failed">Local check could not finish. Wait for any other scan to finish and retry.</string>
+    <string name="host_scan_direct_wait">Rescan pending. No reply from TikTok. If it is open, direct DEX loading in LSPatch may have failed before Toki started. Retrying a scan cannot repair the loader.</string>
+    <string name="host_scan_no_response">Rescan requested. No reply from TikTok. Open it and return here to check.</string>
+    <string name="host_scan_unconfirmed">TikTok loaded Toki. This rescan has not been confirmed yet.</string>
+    <string name="host_receipt_scanning">TikTok received this request and is scanning core rules.</string>
+    <string name="host_receipt_extensions">TikTok is checking subtitle extensions.</string>
+    <string name="host_receipt_saving">TikTok is saving and verifying this scan.</string>
+    <string name="host_receipt_ready">TikTok finished this scan. See Feature status to check individual results.</string>
+    <string name="host_receipt_partial">TikTok finished with some items unavailable. See Feature status for details.</string>
+    <string name="host_receipt_failed">TikTok received the request but the scan failed. See the module log.</string>
+    <string name="host_receipt_saved">TikTok found a saved record for this request. See Feature status for current results.</string>
+    <string name="host_scan_sync_pending">Adaptation request saved on this device. Waiting for framework configuration sync.</string>
+</resources>

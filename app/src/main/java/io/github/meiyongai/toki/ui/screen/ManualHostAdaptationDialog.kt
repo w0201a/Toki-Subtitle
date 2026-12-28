@@ -16,12 +16,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.meiyongai.toki.subtitle.R
+import io.github.meiyongai.toki.subtitle.hook.HostCompatibilityPreview
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation
 import io.github.meiyongai.toki.subtitle.util.TikTokInstallStatus
 import io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -32,7 +38,7 @@ internal fun ManualHostAdaptationDialog(
     loadHosts: suspend (Context) -> List<TikTokInstallStatus> = { ctx ->
         withContext(Dispatchers.IO) { TikTokVersionHelper.getInstalledTikTokStatuses(ctx) }
     },
-    saveRequest: suspend (Context, String) -> Unit = { ctx, host ->
+    saveRequest: suspend (Context, String) -> Boolean = { ctx, host ->
         withContext(Dispatchers.IO) { saveManualHostAdaptation(ctx, host) }
     },
     onDismiss: () -> Unit,
@@ -47,12 +53,23 @@ internal fun ManualHostAdaptationDialog(
     var error by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
         try {
-            hosts = loadHosts(context).filter {
+            val available = loadHosts(context).filter {
                 context.packageName !in ManualHostAdaptation.packages || it.packageName == context.packageName
             }
-            selected = hosts?.firstOrNull { it.isInstalled && it.packageName == initialHost }?.packageName
-                ?: hosts?.firstOrNull { it.isInstalled }?.packageName
-        } catch (_: Exception) { hosts = emptyList(); error = R.string.manual_adaptation_load_error }
+            val installed = available.filter { it.isInstalled }.mapNotNull { it.packageName }
+            // A single installed host is unambiguous. Do not wait for another preferences
+            // read when reopening immediately after a save. With two hosts the saved
+            // selection can be newer than the parent screen at either entry point.
+            selected = if (installed.size < 2) installed.firstOrNull() else {
+                val preferred = withContext(Dispatchers.IO) {
+                    HostCompatibilityPreview.preferredHost(context.applicationContext)
+                }
+                preferred?.takeIf { it in installed } ?: initialHost?.takeIf { it in installed }
+                    ?: installed.first()
+            }
+            hosts = available
+        } catch (cancel: CancellationException) { throw cancel }
+        catch (_: Exception) { hosts = emptyList(); error = R.string.manual_adaptation_load_error }
     }
     fun open(host: String, information: Boolean) {
         try {
@@ -69,7 +86,9 @@ internal fun ManualHostAdaptationDialog(
             // Dialog windows replace LocalContext; retain the selected module language for the body too.
             CompositionLocalProvider(LocalContext provides context) {
                 ManualHostAdaptationContent(hosts, selected, savedHost, saving, error,
-                    onSelected = { selected = it }, onOpen = { open(it, false) })
+                    onSelected = { selected = it; error = null }, onOpen = { open(it, false) },
+                    previewHost = (savedHost ?: selected)
+                        ?.takeUnless { context.packageName in ManualHostAdaptation.packages })
             }
         },
         confirmButton = {
@@ -80,10 +99,15 @@ internal fun ManualHostAdaptationDialog(
                         val target = selected ?: return@TextButton
                         saving = true; error = null
                         scope.launch {
-                            val success = try { saveRequest(context.applicationContext, target); true }
-                                catch (_: Exception) { false }
+                            val published = try { saveRequest(context.applicationContext, target) }
+                                catch (cancel: CancellationException) { throw cancel }
+                                catch (_: Exception) { null }
                             saving = false
-                            if (success) savedHost = target else error = R.string.manual_adaptation_save_error
+                            when (published) {
+                                true -> savedHost = target
+                                false -> Unit // The current request displays its own delivery state.
+                                null -> error = R.string.manual_adaptation_save_error
+                            }
                         }
                     }
                 }) { Text(strings.getString(if (savedHost == null) R.string.manual_adaptation_confirm else R.string.manual_adaptation_app_info)) }
@@ -96,6 +120,7 @@ internal fun ManualHostAdaptationDialog(
 internal fun ManualHostAdaptationContent(
     hosts: List<TikTokInstallStatus>?, selected: String?, savedHost: String?, saving: Boolean, error: Int?,
     onSelected: (String) -> Unit, onOpen: (String) -> Unit,
+    previewHost: String? = null,
 ) {
     val strings = LocalContext.current.resources
     Column(Modifier.fillMaxWidth().heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
@@ -119,6 +144,9 @@ internal fun ManualHostAdaptationContent(
         }
         if (saving) LinearProgressIndicator(Modifier.fillMaxWidth())
         error?.let { Text(strings.getString(it), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        if (previewHost != null && !saving) key(previewHost) {
+            LocalCompatibilityCheck(previewHost, error == R.string.manual_adaptation_save_error)
+        }
         if (savedHost != null) {
             Text(strings.getString(R.string.manual_adaptation_saved, savedHost), Modifier.testTag("manual-adaptation-saved"))
             TextButton(onClick = { onOpen(savedHost) }) { Text(strings.getString(R.string.manual_adaptation_open)) }
@@ -128,7 +156,114 @@ internal fun ManualHostAdaptationContent(
     }
 }
 
-internal fun saveManualHostAdaptation(context: Context, target: String) {
+@Composable
+internal fun SavedLocalCheck(host: String, request: String, allowRetry: Boolean = false) {
+    val context = LocalContext.current
+    if (context.packageName in ManualHostAdaptation.packages) return
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val jobs by LocalPreview.updates.collectAsState()
+    val job = jobs[host]?.takeIf { it.request == request }
+    var loaded by remember(host, request) { mutableStateOf(false) }
+    var result by remember(host, request) { mutableStateOf<HostCompatibilityPreview.Result?>(null) }
+    LaunchedEffect(host, request, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            loaded = false
+            result = null
+            HostCompatibilityPreview.updates.collect {
+                result = try {
+                    withContext(Dispatchers.IO) {
+                        HostCompatibilityPreview.previous(context.applicationContext, host, request)
+                    }
+                } catch (cancel: CancellationException) { throw cancel }
+                catch (_: Exception) { null }
+                catch (_: LinkageError) { null }
+                loaded = true
+            }
+        }
+    }
+    val matches = result
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        when {
+            job?.progress != null -> PreviewProgress(job.progress)
+            job != null && !job.failed -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            matches != null -> Text(context.getString(R.string.host_preview_result, matches.matched, matches.total),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("last-local-check"))
+            loaded && (allowRetry || job?.failed == true) -> {
+                if (job?.failed == true) Text(context.getString(R.string.host_preview_failed), color = MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick = { LocalPreview.start(context, host, request, automatic = false) }) {
+                    Text(context.getString(R.string.host_preview_action))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreviewProgress(percent: Int) {
+    LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+    Text(LocalContext.current.getString(R.string.host_preview_progress, percent),
+        style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("local-check-progress"))
+}
+
+@Composable
+private fun LocalCompatibilityCheck(host: String, deliveryFailed: Boolean) {
+    val context = LocalContext.current
+    val request = currentManualRequest(host)
+    if (deliveryFailed) {
+        // A failed write must never attach an independent check to the preceding delivered request.
+        UnsavedCompatibilityCheck(host)
+        return
+    }
+    if (request == null) return
+    val message = hostRuntimeMessage(host, request)
+    if (message != null) Text(context.getString(message), style = MaterialTheme.typography.bodySmall)
+    SavedLocalCheck(host, request, allowRetry = shouldOfferLocalCheck(message))
+}
+
+internal fun shouldOfferLocalCheck(message: Int?) = message == R.string.host_scan_direct_wait ||
+    message == R.string.host_scan_no_response || message == R.string.host_scan_unconfirmed ||
+    message == R.string.host_scan_sync_pending
+
+@Composable
+private fun UnsavedCompatibilityCheck(host: String) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var progress by remember { mutableStateOf<Int?>(null) }
+    var result by remember { mutableStateOf<HostCompatibilityPreview.Result?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    val matches = result
+    when {
+        matches != null -> Text(context.getString(R.string.host_preview_result, matches.matched, matches.total),
+            style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("local-check-result"))
+        progress != null -> PreviewProgress(progress ?: 0)
+        else -> {
+            if (failed) Text(context.getString(R.string.host_preview_failed), color = MaterialTheme.colorScheme.error)
+            OutlinedButton(onClick = {
+                if (progress == null) {
+                    progress = 0
+                    failed = false
+                    scope.launch {
+                        try {
+                            result = withContext(Dispatchers.IO) {
+                                HostCompatibilityPreview.scan(context.applicationContext, host) {
+                                    ensureActive()
+                                    progress = it
+                                }
+                            }
+                        } catch (cancel: CancellationException) { throw cancel }
+                        catch (_: Exception) { failed = true }
+                        catch (_: LinkageError) { failed = true }
+                        finally { progress = null }
+                    }
+                }
+            }) { Text(context.getString(R.string.host_preview_action)) }
+        }
+    }
+}
+
+/** Returns whether the locally saved request is also visible through the host's configuration channel. */
+internal fun saveManualHostAdaptation(context: Context, target: String): Boolean {
     require(target in ManualHostAdaptation.packages)
     require(context.packageName !in ManualHostAdaptation.packages || context.packageName == target)
     check(TikTokVersionHelper.getInstalledTikTokStatuses(context).any { it.isInstalled && it.packageName == target })
@@ -136,6 +271,23 @@ internal fun saveManualHostAdaptation(context: Context, target: String) {
     val changes = ManualHostAdaptation.values(ConfigClient.getString(ManualHostAdaptation.KEY, ""), target)
     ConfigClient.putValues(context, changes)
     check(ConfigClient.getString(ManualHostAdaptation.KEY, "") == changes.getValue(ManualHostAdaptation.KEY))
+    if (context.packageName !in ManualHostAdaptation.packages) {
+        HostCompatibilityPreview.rememberHost(context, target)
+        val request = checkNotNull(ManualHostAdaptation.requestId(changes.getValue(ManualHostAdaptation.KEY) as String, target))
+        LocalPreview.start(context, target, request, automatic = true)
+        // The saved actions require readback from the selected channel. Only a live
+        // reply for this request can confirm that the host actually read it.
+        if (installedHostMode(context, target) == HostPackageMode.LOCAL_TOKI) {
+            return try {
+                matchesLocalRequest(ConfigClient.localHostSnapshot(context, target), target, request)
+            } catch (_: Exception) { false }
+        }
+        return try { ConfigClient.deliveryConfirmed(changes) } catch (_: Exception) { false }
+    }
     ConfigClient.syncError?.let { throw it }
     check(ConfigClient.deliveryConfirmed(changes)) { "Adaptation request has not reached host-readable storage" }
+    return true
 }
+
+internal fun matchesLocalRequest(snapshot: android.os.Bundle, host: String, request: String): Boolean =
+    ManualHostAdaptation.requestId(snapshot.getString(ManualHostAdaptation.KEY), host) == request

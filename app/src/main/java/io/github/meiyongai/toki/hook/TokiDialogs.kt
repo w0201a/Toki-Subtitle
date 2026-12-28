@@ -20,9 +20,11 @@ internal object TokiDialogs {
         val themed = ContextThemeWrapper(context, R.style.Theme_Toki_EmbeddedDialog)
         return object : AlertDialog.Builder(themed) {
             override fun create(): AlertDialog = super.create().also { dialog ->
-                dialog.window?.setGravity(Gravity.BOTTOM)
+                val wide = themed.resources.configuration.screenWidthDp >= 640
+                dialog.window?.setGravity(if (wide) Gravity.CENTER else Gravity.BOTTOM)
                 dialog.setOnShowListener {
                     val density = themed.resources.displayMetrics.density
+                    if (wide) dialog.window?.setLayout((540 * density).toInt(), ViewGroup.LayoutParams.WRAP_CONTENT)
                     val accent = themed.getColor(R.color.toki_ui_accent)
                     val secondary = themed.getColor(R.color.toki_ui_secondary)
                     for (which in listOf(AlertDialog.BUTTON_POSITIVE, AlertDialog.BUTTON_NEGATIVE, AlertDialog.BUTTON_NEUTRAL)) {
@@ -31,7 +33,7 @@ internal object TokiDialogs {
                         button.minHeight = (48 * density).toInt()
                         button.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
                         if (which == AlertDialog.BUTTON_POSITIVE) {
-                            button.background = rounded(accent, 12 * density)
+                            button.background = rounded(accent, 5 * density)
                             button.setTextColor(ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(secondary, themed.getColor(R.color.toki_ui_on_accent))))
                             button.setPadding((16*density).toInt(), 0, (16*density).toInt(), 0)
                         } else button.setTextColor(accent)
@@ -48,7 +50,7 @@ internal object TokiDialogs {
         val ink = context.getColor(R.color.toki_ui_ink)
         val secondary = context.getColor(R.color.toki_ui_secondary)
         group.orientation = RadioGroup.HORIZONTAL
-        group.background = rounded(context.getColor(R.color.toki_ui_canvas), 12 * density)
+        group.background = rounded(context.getColor(R.color.toki_ui_canvas), 5 * density)
         val padding = (4 * density).toInt(); group.setPadding(padding, padding, padding, padding)
         for (i in 0 until group.childCount) {
             val button = group.getChildAt(i) as? RadioButton ?: continue
@@ -58,8 +60,8 @@ internal object TokiDialogs {
             button.setPadding(padding, padding, padding, padding)
             button.setTextColor(ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()), intArrayOf(ink, secondary)))
             button.background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_checked), rounded(context.getColor(R.color.toki_ui_surface), 9*density))
-                addState(intArrayOf(), rounded(Color.TRANSPARENT, 9*density))
+                addState(intArrayOf(android.R.attr.state_checked), rounded(context.getColor(R.color.toki_ui_surface), 4*density))
+                addState(intArrayOf(), rounded(Color.TRANSPARENT, 4*density))
             }
             button.layoutParams = RadioGroup.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }

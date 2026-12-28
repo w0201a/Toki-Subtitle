@@ -1,6 +1,6 @@
 package io.github.meiyongai.toki.subtitle.ui.screen
 
-import android.util.Log
+import android.os.Bundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -45,10 +45,21 @@ import io.github.meiyongai.toki.subtitle.R
 import io.github.meiyongai.toki.subtitle.provider.HookDiagnostics
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import io.github.meiyongai.toki.subtitle.ui.component.getGroupedShape
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.DateFormat
 import java.util.Date
+
+/** Validate the selected main process before parsing its feature collection. */
+internal fun selectedHookReports(reply: Bundle, host: String): List<HookProcessReport> {
+    require(host in HookDiagnostics.hosts)
+    if (!reply.containsKey(host)) return emptyList()
+    require(hostResponded(reply, host))
+    val report = requireNotNull(reply.getBundle(host))
+    return readHookSessions(Bundle().apply { putBundle(host, report) })
+}
 
 /**
  * 页面可见时读取功能报告，进入后台暂停，不修改宿主和配置。
@@ -59,17 +70,24 @@ import java.util.Date
 internal fun HookStatusSection() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var sessions by remember { mutableStateOf<List<HookProcessReport>?>(null) }
-    var communicationError by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(context, lifecycle) {
+    val host = if (context.packageName in HookDiagnostics.hosts) context.packageName else currentInstalledHost().packageName
+    var sessions by remember(host) { mutableStateOf<List<HookProcessReport>?>(null) }
+    var communicationError by remember(host) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(context, lifecycle, host) {
+        if (host == null || host !in HookDiagnostics.hosts) {
+            sessions = emptyList()
+            return@LaunchedEffect
+        }
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 try {
-                    sessions = readHookSessions(HookDiagnostics.request(context))
+                    val reply = withTimeoutOrNull(2500) { HookDiagnostics.requestHost(context, host) }
+                    sessions = selectedHookReports(requireNotNull(reply), host)
                     communicationError = if (ConfigClient.syncError == null) null else R.string.status_update_failed
-                } catch (error: SecurityException) {
-                    Log.e("TokiHookStatus", "诊断快照读取失败", error)
-                    communicationError = if (currentHookSession(sessions.orEmpty()) == null) {
+                } catch (cancel: CancellationException) {
+                    throw cancel
+                } catch (_: RuntimeException) {
+                    communicationError = if (currentHookSession(sessions.orEmpty(), host) == null) {
                         R.string.status_read_failed
                     } else {
                         R.string.status_update_failed
@@ -79,7 +97,7 @@ internal fun HookStatusSection() {
             }
         }
     }
-    HookStatusContent(sessions, communicationError)
+    HookStatusContent(sessions, communicationError, selectedHost = host)
 }
 
 /**
@@ -90,11 +108,25 @@ internal fun HookStatusSection() {
  * Callers: HookStatusSection。
  */
 @Composable
-internal fun HookStatusContent(sessions: List<HookProcessReport>?, @StringRes communicationError: Int?) {
+internal fun HookStatusContent(
+    sessions: List<HookProcessReport>?,
+    @StringRes communicationError: Int?,
+    selectedHost: String? = null
+) {
     val context = LocalContext.current
     val strings = context.resources
-    var retryRequested by remember { mutableStateOf(false) }
-    val current = currentHookSession(sessions.orEmpty())
+    var showAdaptation by remember { mutableStateOf(false) }
+    val current = currentHookSession(sessions.orEmpty(), selectedHost)
+    val request = if (selectedHost != null && context.packageName !in HookDiagnostics.hosts)
+        currentManualRequest(selectedHost) else null
+    // A lightweight reply can confirm loading, never the status of an individual feature.
+    val runtime = if (selectedHost != null && context.packageName !in HookDiagnostics.hosts &&
+        (request != null || (current == null && (sessions != null || communicationError != null)))) {
+        hostRuntimeMessage(selectedHost, request)
+    } else null
+    if (showAdaptation) {
+        ManualHostAdaptationDialog(selectedHost ?: current?.process ?: context.packageName, onDismiss = { showAdaptation = false })
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
@@ -102,12 +134,15 @@ internal fun HookStatusContent(sessions: List<HookProcessReport>?, @StringRes co
     ) {
         item(key = "retry-adaptation") {
             Column {
-                TextButton(onClick = {
-                    ConfigClient.putString(context, "adaptation_retry_token", java.util.UUID.randomUUID().toString())
-                    retryRequested = true
-                }, enabled = !retryRequested) { Text(strings.getString(R.string.adaptation_retry)) }
-                Text(strings.getString(if (retryRequested) R.string.adaptation_retry_saved else R.string.adaptation_retry_hint),
+                TextButton(onClick = { showAdaptation = true }) { Text(strings.getString(R.string.adaptation_retry)) }
+                Text(strings.getString(R.string.adaptation_retry_hint),
                     Modifier.padding(horizontal = 8.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        if (selectedHost != null && (request != null || runtime == R.string.host_runtime_loaded)) item(key = "manual-receipt") {
+            Column(Modifier.padding(horizontal = 8.dp)) {
+                if (runtime != null) Text(strings.getString(runtime), style = MaterialTheme.typography.bodySmall)
+                if (request != null) SavedLocalCheck(selectedHost, request, allowRetry = shouldOfferLocalCheck(runtime))
             }
         }
         if (communicationError != null) item(key = "communication-error") {
@@ -125,10 +160,21 @@ internal fun HookStatusContent(sessions: List<HookProcessReport>?, @StringRes co
                         Text(strings.getString(R.string.status_reading), style = MaterialTheme.typography.bodyMedium)
                     }
                 } else if (communicationError == null) {
-                    StatusNotice(strings.getString(R.string.status_empty))
+                    if (runtime == R.string.host_runtime_loaded) {
+                        StatusNotice(strings.getString(R.string.status_read_failed), error = true)
+                    } else {
+                        StatusNotice(strings.getString(R.string.status_empty))
+                    }
                 }
             }
         } else {
+            if (context.packageName !in HookDiagnostics.hosts && communicationError == null) {
+                current.buildMessage?.let { message ->
+                    item(key = "module-build") {
+                        StatusNotice(strings.getString(message), error = message == R.string.host_build_different)
+                    }
+                }
+            }
             current.notice?.let { message ->
                 item(key = "preparation") { StatusNotice(strings.getString(message), error = current.preparationFailed) }
             }

@@ -20,13 +20,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,7 +67,8 @@ internal fun CompactPreferenceSwitch(
     summary: String? = null
 ) {
     Row(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -86,7 +88,7 @@ internal fun CompactPreferenceSwitch(
                 )
             }
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        FluentSwitch(checked)
     }
 }
 
@@ -190,11 +192,11 @@ internal fun calculateCompactActionWidths(
 @Composable
 private fun CompactActionButton(label: String, onClick: () -> Unit, outlined: Boolean, modifier: Modifier) {
     if (outlined) {
-        OutlinedButton(onClick = onClick, modifier = modifier) {
+        OutlinedButton(onClick = onClick, shape = MaterialTheme.shapes.small, modifier = modifier) {
             Text(label, textAlign = TextAlign.Center)
         }
     } else {
-        Button(onClick = onClick, modifier = modifier) {
+        Button(onClick = onClick, shape = MaterialTheme.shapes.small, modifier = modifier) {
             Text(label, textAlign = TextAlign.Center)
         }
     }
@@ -234,7 +236,7 @@ internal fun CompactPreferenceCategories(
     val maximumTextHeight = with(density) { textSizes.maxOf { it.height }.toDp() }
     val scrollState = rememberScrollState()
     BoxWithConstraints(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+        modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(3.dp)
     ) {
         val itemSize = calculateCompactCategorySize(maximumTextWidth, maximumTextHeight, maxWidth, labels.size)
@@ -252,21 +254,21 @@ internal fun CompactPreferenceCategories(
             Box(Modifier.width(itemWidth * labels.size).height(itemHeight)) {
                 Box(
                     Modifier.offset(x = indicatorOffset).width(itemWidth).height(itemHeight)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surface)
                 )
                 Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                     labels.forEachIndexed { index, label ->
                         val selected = index == selectedIndex
                         val textColor by animateColorAsState(
-                            targetValue = if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+                            targetValue = if (selected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurfaceVariant,
                             animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             label = "tabTextColor"
                         )
                         Box(
                             modifier = Modifier.width(itemWidth).height(itemHeight)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .selectable(
                                     selected = selected,
                                     role = Role.Tab,

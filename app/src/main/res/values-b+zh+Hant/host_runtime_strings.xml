@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_mixed_loaders">偵測到兩套載入器檔案</string>
+    <string name="host_mixed_loaders_details">TikTok 安裝包內同時有 NPatch 和 LSPatch 檔案。僅憑安裝包無法確認實際啟動了哪一套。</string>
+    <string name="host_build_current">TikTok 正在執行這次建置的 Toki。</string>
+    <string name="host_build_different">TikTok 執行的 Toki 與目前應用程式的建置不同。請在 TikTok 下次啟動後再檢查。</string>
+    <string name="host_build_unknown">TikTok 已回應，缺少核對 Toki 建置所需的資訊。</string>
+    <string name="host_local_mode">LSPatch 整合模式</string>
+    <string name="host_local_module_differs">TikTok 內嵌的 Toki 與本應用程式所附的模組不同。更新本應用程式或重新適配都不會取代內嵌模組，留言翻譯修正可能尚未生效。</string>
+    <string name="host_local_mode_details">TikTok 內嵌了 Toki。可以在這裡變更設定，更新獨立應用程式不會替換內嵌模組。</string>
+    <string name="host_framework_connected">框架已連線，設定已同步</string>
+    <string name="host_framework_sync_pending">框架已連線，設定待同步</string>
+    <string name="host_runtime_checking">正在檢查 TikTok 是否載入了 Toki…</string>
+    <string name="host_runtime_loaded">TikTok 已載入 Toki。各項功能的執行情況請查看「功能狀態監控」。</string>
+    <string name="host_runtime_waiting">未收到 TikTok 主程序的回應。開啟 TikTok 後回到這裡，可再次檢查模組是否載入。</string>
+    <string name="host_runtime_direct_dex">未收到 TikTok 主程序的回應。如果 TikTok 已開啟，LSPatch 直接注入 DEX 時可能遇到 Kotlin 衝突，導致 Toki 無法載入。重新適配無法修復載入器故障。</string>
+    <string name="host_preview_action">在 Toki 內檢查安裝套件（唯讀）</string>
+    <string name="host_preview_progress">正在 Toki 內檢查基礎規則 · %1$d%%</string>
+    <string name="host_preview_result">安裝套件中有 %1$d / %2$d 項基礎規則相符。本次唯讀檢查不含擴充，未修改 TikTok，也無法確認功能已生效。</string>
+    <string name="host_preview_failed">本機檢查未完成。如有其他掃描正在進行，請等它結束後重試。</string>
+    <string name="host_scan_direct_wait">重新適配待確認，未收到 TikTok 回應。如果已開啟 TikTok，LSPatch 直接注入 DEX 時可能在載入 Toki 前就中斷。反覆適配無法解決載入器故障。</string>
+    <string name="host_scan_no_response">已請求重新適配，尚未收到 TikTok 回應。開啟 TikTok 後回到這裡查看。</string>
+    <string name="host_scan_unconfirmed">TikTok 已載入 Toki，尚未確認本次重新適配。</string>
+    <string name="host_receipt_scanning">TikTok 已收到本次請求，正在掃描基礎規則。</string>
+    <string name="host_receipt_extensions">TikTok 正在檢查字幕擴充。</string>
+    <string name="host_receipt_saving">TikTok 正在儲存並核對本次掃描結果。</string>
+    <string name="host_receipt_ready">TikTok 已完成本次掃描。可在「功能狀態監控」中查看各項功能。</string>
+    <string name="host_receipt_partial">TikTok 已完成掃描，部分項目無法使用。請查看「功能狀態監控」。</string>
+    <string name="host_receipt_failed">TikTok 已收到請求，但本次掃描失敗。請查看模組日誌。</string>
+    <string name="host_receipt_saved">TikTok 已讀到本次請求的歷史掃描紀錄。目前效果請查看「功能狀態監控」。</string>
+    <string name="host_scan_sync_pending">重新適配請求已儲存在此裝置，正在等待框架設定同步。</string>
+</resources>

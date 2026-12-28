@@ -11,7 +11,8 @@ internal data class HostScanStatus(
     val extensionStage: String = "",
     val extensionCompleted: Int = 0,
     val extensionTotal: Int = 0,
-    val workers: Int = 1
+    val workers: Int = 1,
+    val requestId: String? = null
 )
 
 /** 统一约束扫描、保存与结果确认顺序，供工作线程和主线程共同使用。 */
@@ -22,13 +23,25 @@ internal class HostScanSession {
         return AutoCloseable { listeners.remove(listener) }
     }
     @Volatile var onChanged: (() -> Unit)? = null
+    // Keep the last manual result after the host closes its dialog. Automatic scans have no request ID.
+    @Volatile var manualReceipt: HostScanStatus? = null
+        private set
     @Volatile var status = HostScanStatus()
-        private set(value) { field = value; onChanged?.invoke(); listeners.forEach { it() } }
+        private set(value) {
+            field = value
+            if (value.requestId != null) manualReceipt = value
+            onChanged?.invoke()
+            listeners.forEach { it() }
+        }
+
+    @Synchronized fun restoreSavedRequest(id: String) {
+        if (manualReceipt == null) manualReceipt = HostScanStatus(requestId = id)
+    }
 
     /** 开始唯一扫描。@return Unit。Callers: HostSymbols.initialize、单元测试。 */
-    @Synchronized fun begin(workers: Int = 1) {
+    @Synchronized fun begin(workers: Int = 1, requestId: String? = null) {
         check(status.phase !in setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING))
-        status = HostScanStatus(HostScanPhase.SCANNING, workers = workers.coerceAtLeast(1))
+        status = HostScanStatus(HostScanPhase.SCANNING, workers = workers.coerceAtLeast(1), requestId = requestId)
     }
 
     /**
@@ -55,7 +68,7 @@ internal class HostScanSession {
     /** Extension discovery has different work units; never show the completed core percentage here. */
     @Synchronized fun extensions() {
         check(status.phase == HostScanPhase.SCANNING && (status.total == 0 || status.completed == status.total))
-        status = HostScanStatus(HostScanPhase.EXTENSIONS, workers = status.workers)
+        status = HostScanStatus(HostScanPhase.EXTENSIONS, workers = status.workers, requestId = status.requestId)
     }
 
     @Synchronized fun extensionProgress(stage: String, completed: Int, total: Int) {
@@ -80,7 +93,9 @@ internal class HostScanSession {
      * @return Unit。
      * Callers: HostSymbols、HostScanController、单元测试。
      */
-    @Synchronized fun fail() { status = status.copy(phase = HostScanPhase.FAILED) }
+    @Synchronized fun fail(requestId: String? = status.requestId) {
+        status = HostScanStatus(HostScanPhase.FAILED, requestId = requestId)
+    }
 
     @Synchronized fun partial() {
         check(status.phase == HostScanPhase.READY)

@@ -71,7 +71,7 @@ check('if (persistenceScheduled) flushCache()' in native, "pending snapshot is s
 ui = (JAVA / "ui/screen/LayoutCleanupSection.kt").read_text(encoding="utf-8")
 check("ConfigClient.addStateListener" in ui and "subscription.close()" in ui, "cleanup UI subscribes and disposes configuration listener")
 gradle = read("app/build.gradle.kts")
-check('versionCode = 143' in gradle and 'versionName = "2.1.23"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.23-debug / 143")
+check('versionCode = 145' in gradle and 'versionName = "2.1.25"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.25-debug / 145")
 for name in ("CaptionCacheCodec.kt", "CaptionCacheStorage.kt", "CaptionTimelineDiskCache.kt"):
     check((JAVA / "hook" / name).is_file(), name + " is present")
 plan = (JAVA / "hook/HostFeaturePlan.kt").read_text(encoding="utf-8")
@@ -80,7 +80,12 @@ scan = (JAVA / "hook/HostScanSession.kt").read_text(encoding="utf-8")
 check("fun liveCandidates" in plan and "fun admitLive" in plan, "late feature candidates and admission have separate contracts")
 activation = module.split("private fun activateLiveFeatures()", 1)[1]
 check(activation.index("install(feature, loader)") < activation.index("plan.admitLive(feature)"), "late activation installs hooks before admitting effective settings")
-check("activationInFlight" in activation and "HostScanPhase.SAVING" in activation, "late activation checks both active requests and actual scan phase")
+scan_guard = module.split("private fun scanRunning()", 1)[1].split("private fun claimManualRequest", 1)[0]
+check("activationInFlight" in activation and "if (scanRunning()) return" in activation and
+      all("HostScanPhase." + phase in scan_guard for phase in ("SCANNING", "EXTENSIONS", "SAVING")),
+      "late activation checks both active requests and all active scan phases")
+check(activation.index("if (scanRunning()) return") < activation.index("claimManualRequest(info)") <
+      activation.index("if (candidates.isEmpty()) return"), "late retry waits for running scans and survives unchanged switches")
 check("publish = false" in module and "if (publish || failed.isNotEmpty())" in module, "configuration refresh does not blindly republish its own notification")
 check("status.phase !in setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING)" in scan, "incremental scans reject active scan stages")
 appearance = (JAVA / "model/SubtitleAppearance.kt").read_text(encoding="utf-8")
@@ -206,6 +211,18 @@ check('instanceMethod(component, "qj", Void.TYPE' in hold_contract and 'instance
 for relative in ('ui/screen/HoldSpeedGestureSection.kt',):
     references = set(re.findall(r'R\.string\.([A-Za-z0-9_]+)', (JAVA / relative).read_text(encoding='utf-8')))
     check(references <= base_names, relative + ' gesture setting strings exist')
+
+edge_gesture = (JAVA / 'hook/EdgeHoldGesture.kt').read_text(encoding='utf-8')
+edge_hold = (JAVA / 'hook/EdgeHoldPlayback.kt').read_text(encoding='utf-8')
+edge_reverse = (JAVA / 'hook/EdgeReversePlayback.kt').read_text(encoding='utf-8')
+check('edge_hold_speed_enabled' in schema and 'HoldSpeedGestureHook.EDGE_KEY' in (JAVA / 'ui/screen/HoldSpeedGestureSection.kt').read_text(encoding='utf-8') and 'enhanced.begin(' in hold_hook, 'advanced hold control is independent and enters through the verified delegate')
+check('initialSpeed: Float = 2f' in edge_gesture and 'listOf(1.5f, 2f, 3f)' in edge_gesture and 'immediate && now - began' in edge_gesture and 'horizontalDirection' in edge_gesture, 'immediate reverse and horizontal lock are mutually exclusive')
+check('HostLocalVideoCache(loader).resolve' in edge_reverse and 'getScaledFrameAtTime' in edge_reverse and 'transport.seek(' not in edge_reverse.split('fun close(', 1)[0] and 'transport.pause()' in edge_reverse, 'reversal decodes local frames without repeatedly seeking the host player')
+check('delegate?.let(cancel)' in edge_hold and 'contract.released' in edge_hold and 'edge?.leave()' in hold_hook and 'edge?.reenter' in hold_hook, 'edge lock has release and re-entry paths')
+layout_plan = (JAVA / 'hook/LayoutOpacityPlan.kt').read_text(encoding='utf-8')
+check('item = item.opacityParent' in layout_plan and 'plan.factor(target.group, target.element)' in (JAVA / 'hook/LayoutOpacityGate.kt').read_text(encoding='utf-8'), 'layout opacity resolves explicit item then aggregate and physical group')
+check(all('HostLayoutOpacity.acquire(' in (JAVA / ('hook/' + name + '.kt')).read_text(encoding='utf-8') for name in ('QuickCommentCleanupHook', 'TemplateCleanupHook', 'DanmakuEntranceHook', 'LayoutCleanupHook')), 'separate component registrations share the transition multiplier')
+check('SubtitleFrameGuard.keepDuringGap' in overlay and 'SubtitleFrameGuard.nativeAlpha' in overlay and 'reverseFrame(' in overlay, 'custom captions protect native gaps, restore host alpha and follow reverse timestamps')
 
 check('HoldSpeedThreshold.pixels(native' in hold_hook and 'maxOf(72f * density, touchSlop * 3f)' in hold_scope, 'disabled experiment thresholds have a local nonzero fallback rather than altering global experiment values')
 
@@ -652,7 +669,7 @@ check(all(('"' + feature + '" to ') not in startup_contract for feature in ('Sim
 check('ImmersiveFullScreenHook' in startup_contract and 'feature in liveFeatures' in plan and 'permitImmersiveLive' in plan, 'unverified immersive hosts retain startup values; code-verified installed live paths are promoted explicitly')
 check(all(feature not in startup_contract for feature in ('BackgroundAudioHook', 'PlaybackSpeedHook', 'SpeedOptions')), 'fixed speed, independent menu and audio read settings are no longer frozen to startup')
 activation_body = environment_module.split('private fun activateLiveFeatures() {', 1)[1].split('private fun installAdapted', 1)[0]
-check(activation_body.index('activatePlatformFeatures(app)') < activation_body.index('val info = hostInfo') < activation_body.index('HostScanPhase.SCANNING'), 'platform late setup precedes host-classloader and DEX scan prerequisites')
+check(activation_body.index('activatePlatformFeatures(app)') < activation_body.index('val info = hostInfo') < activation_body.index('if (scanRunning()) return'), 'platform late setup precedes host-classloader and DEX scan prerequisites')
 platform_body = environment_module.split('private fun activatePlatformFeatures(app: Application) {', 1)[1].split('private fun activateLiveFeatures()', 1)[0]
 check(platform_body.index('install(feature)') < platform_body.index('plan.admitLive(feature)') < platform_body.index('ConfigClient.refreshHostSession()'), 'platform business settings stay masked until installation and explicit admission succeed')
 check('processName != app.packageName' not in platform_body and 'activationInFlight' not in activation_body.split('activatePlatformFeatures(app)')[0], 'platform-only activation is not blocked by a main-process-only rule or an in-flight unrelated adapted installation')
@@ -895,6 +912,9 @@ check('pair[0] in result' in manual_request and 'previousToken' in manual_reques
 check(manual_home.index('R.string.home_host_current') < manual_home.index('R.string.manual_adaptation_title'), 'manual adaptation entry follows the current-host row')
 check('adaptationDialog(tikTokStatus.packageName)' in manual_home and 'ManualHostAdaptationDialog(host, onDismiss = dismiss)' in manual_home, 'home entry opens actual installed-host selection')
 check('saveManualHostAdaptation' in manual_dialog and 'ConfigClient.syncError?.let { throw it }' in manual_dialog, 'request saving is confirmed before presenting restart instructions')
+status_screen = (JAVA / 'ui/screen/HookStatusSection.kt').read_text(encoding='utf-8')
+check('ManualHostAdaptationDialog(' in status_screen and 'ConfigClient.putString(' not in status_screen and
+      'ConfigClient.deliveryConfirmed(changes)' in manual_dialog, 'status and home share scoped delivery checks')
 check('getInstalledTikTokStatuses(context).any' in manual_dialog and 'host.isInstalled && !saving && savedHost == null' in manual_dialog, 'uninstalled hosts cannot be requested and saved selections are locked')
 check('if (retryRequested) HostSymbol.entries.toSet()' in manual_host and 'if (retryRequested) java.util.Properties()' in manual_host, 'manual retry bypasses prior mappings and requests all known symbols')
 check('retryRequested || HostScanPlan' in manual_host and 'ExtensionSymbols.load(identity, checkNotNull(cache.parentFile), retryToken)' in manual_host, 'manual retry also bypasses bundled profiles and invalidates extension cache by nonce')
@@ -1115,7 +1135,10 @@ check('val choices = cell.buttons' in rich_adapter and 'button.isEnabled = true'
 check('prepareMedia(value.first)' in rich_dialog and 'OfflineCommentMediaStore.cache(app, account, video, asset)' in rich_dialog, 'explicit online additions prepare missing image and sticker bytes separately from local read-only preview')
 check('OfflineCommentLimitOverrides.configured(app, account, video)' in rich_dialog and 'toki_limit_overridden' in rich_dialog, 'reading and online continuation use the same actual per-video and inherited limit shown in the sheet')
 
-check('CommentResponseTranslationQueue<Row>' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt') and 'val getItems = list.getMethod("getItems")' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt'), 'automatic comment translation admits complete returned response lists and replies rather than only visible cells')
+comment_hook = (JAVA / 'hook/CommentTranslateHook.kt').read_text(encoding='utf-8')
+auto_session = (JAVA / 'hook/CommentTranslationSession.kt').read_text(encoding='utf-8')
+check('CommentResponseTranslationQueue<Row>' in auto_session and 'val getItems = list.getMethod("getItems")' in comment_hook and 'session.response(' in comment_hook and 'host.replies(' in auto_session, 'automatic comment translation admits returned pages and embedded replies independently of visible cells')
+check('session.bind(' in comment_hook and 'session.unbind(' in comment_hook and 'host.model(cell) !== model' in auto_session and 'host.render(' in auto_session, 'new bindings, unbind and verified rendering are connected to comment translation')
 check('sheet.feedback(message, busy)' in rich_dialog and 'tag = "cache-action-progress"' in comment_sheet and 'R.string.toki_action_stopped' in rich_dialog, 'comment actions publish visible busy results errors and explicit cancellation feedback')
 
 check('OfflineCommentStreamPlan.next(' in rich_dialog and 'nextPage.setOnClickListener { translationOnly = true' in rich_dialog, 'network continuation is an explicit bounded stream plan with independent reply cursors, not a visible next-page control')
@@ -1205,7 +1228,7 @@ check('rowIndex.replies(r.id)' in regression_reader and 'rowIndex.byId[r.parentI
 
 # Companion process recreation must restore a manager-owned service without replacing a host/framework.
 pull_client = read("app/src/main/java/io/github/meiyongai/toki/util/FrameworkServicePullClient.kt")
-check('org.lsposed.lspatch.action.REQUEST_PUSH' in pull_client and 'org.lsposed.lspatch.IXposedServicePull' in pull_client and 'IBinder.FIRST_CALL_TRANSACTION' in pull_client, "companion recovery uses the installed manager pull protocol rather than a replacement injector")
+check('org.lsposed.lspatch.action.REQUEST_PUSH' in pull_client and 'org.lsposed.lspatch.IXposedServicePull' in pull_client and 'IXposedServicePull.Stub.asInterface(service)' in pull_client, "companion recovery uses the installed manager pull protocol rather than a replacement injector")
 check('MAX_ATTEMPTS = 3' in pull_client and 'TIMEOUT_MS = 5_000L' in pull_client and 'workerBusy.compareAndSet' in pull_client and 'app.unbindService(request)' in pull_client, "companion pull has bounded attempts, timeout, one worker and binding cleanup")
 check('LSPosedStatusHelper.requestConnection(this)' in read("app/src/main/java/io/github/meiyongai/toki/TokiApplication.kt") and 'LSPosedStatusHelper.requestConnection(applicationContext)' in read("app/src/main/java/io/github/meiyongai/toki/ui/MainActivity.kt"), "process recreation and foreground entry request recovery without starting TikTok")
 check('fun connect(acquire: () -> SharedPreferences): Boolean' in read("app/src/main/java/io/github/meiyongai/toki/provider/ConfigStore.kt") and 'connectionResultRejectsUnacknowledgedCommit' in read("app/src/test/java/io/github/meiyongai/toki/provider/ConfigStoreTest.kt"), "configuration connection result requires acknowledged publication and preserves failed state")
@@ -1216,6 +1239,33 @@ check('plusMonths(1)' in update_engine and update_engine.index('store.write(stat
 check('state.notified' in update_engine and 'fun claimNotice(' in update_engine and 'AtomicBoolean' in update_engine, "update notices are version-deduplicated with a single in-flight check")
 update_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/AppUpdateSection.kt")
 check('repeatOnLifecycle(Lifecycle.State.RESUMED)' in update_ui and 'if (manual) feedback' in update_ui and 'withContext(Dispatchers.IO)' in update_ui, "standalone foreground update checks are background-threaded and automatic empty/error results are silent")
-check('RootOnlyReleaseNotice()' in read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HomeScreen.kt") and '此版本无法在无 Root 环境下使用' in read("app/src/main/res/values-b+zh+Hans/app_update_strings.xml"), "this release prominently declares that it cannot be used without root")
+permission_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissions.kt")
+permission_policy = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissionPolicy.kt")
+check('PermissionNotice(access' in ui_home and 'if (!access.visible) return' in update_ui and
+      'RootOnlyReleaseNotice()' not in ui_home, "home hides permission text without a detected environment")
+check('su -> ShellAccess.SU_REQUESTABLE' in permission_policy and 'patch -> bridge' in permission_policy and
+      'else -> ShellAccess.HIDDEN' in permission_policy and 'if (patched) ShizukuHostControl.access' in permission_ui,
+      "root is preferred and Shizuku alone never identifies LSPatch")
+check('rememberHostPermissions()' in ui_main and 'rememberHostPermissions' not in ui_host and
+      'Lifecycle.State.RESUMED' in permission_ui and 'app.packageName != BuildConfig.APPLICATION_ID' in permission_ui and
+      'restartPackage(' not in permission_ui and '.stop(' not in permission_ui and 'gate.claim(' in permission_ui,
+      "only the foreground manager asks once and permission results never control hosts")
+for locale, launch, injection in (
+    ('values', 'no permission', 'cannot confirm module injection'),
+    ('values-b+zh+Hans', '启动 TikTok 无需授权', '不能证明模块已注入'),
+    ('values-b+zh+Hant', '啟動 TikTok 無需授權', '無法證明模組已注入'),
+):
+    notice = dict(catalog(ROOT / 'app/src/main/res' / locale / 'host_control_strings.xml'))
+    check('Root' in notice['host_su_title'] and 'ADB' in notice['host_adb_title'] and
+          'Shizuku' in notice['host_adb_title'] and all(term in notice['host_permission_scope'] for term in (launch,injection))
+          and not any(term in notice['toki_current_changes'] for term in ('Root', 'ADB', 'Shizuku')),
+          locale + ' separates control permissions and module status with neutral release notes')
 check('releases/latest' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt") and 'instanceFollowRedirects = false' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt"), "release metadata is bounded HTTPS from the official stable endpoint without redirect-following")
 check('monthlyScheduleUsesCalendarMonths' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt") and 'sameNewVersionCanPromptAutomaticallyOnlyOnce' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt"), "update regression covers calendar scheduling and persistent one-time notices")
+
+# Pinned maintainer AIDL and separate companion/module API contracts.
+check('aidl = true' in gradle and 'boolean requestPush();' in read("app/src/main/aidl/org/lsposed/lspatch/IXposedServicePull.aidl"), "maintainer v1.2 companion pull AIDL is generated in the Toki client build")
+capability_source = read("app/src/main/java/io/github/meiyongai/toki/util/FrameworkServiceCapabilities.kt")
+check('XposedService.API_101' in capability_source and 'PROP_CAP_REMOTE' in capability_source, "configuration service accepts documented API101 remote support without confusing it with module API102")
+status_source = read("app/src/main/java/io/github/meiyongai/toki/util/LSPosedStatusHelper.kt")
+check(status_source.index('FrameworkServiceCapabilities.requireConfigurationService') < status_source.index('connection.bind(service)'), "unsupported companion candidates cannot retire a live compatible configuration connection")

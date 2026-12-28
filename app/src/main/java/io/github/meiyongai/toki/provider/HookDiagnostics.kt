@@ -11,6 +11,7 @@ import kotlin.coroutines.resume
 
 /** 仅由管理端主动查询的诊断协议；不启动宿主，也不要求宿主唤起管理端服务。 */
 internal object HookDiagnostics {
+    private const val RUNTIME_ONLY = "runtimeOnly"
     const val ACTION = "io.github.meiyongai.toki.subtitle.REQUEST_DIAGNOSTICS"
     const val PERMISSION = "io.github.meiyongai.toki.subtitle.permission.READ_DIAGNOSTICS"
     val hosts = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill")
@@ -22,7 +23,7 @@ internal object HookDiagnostics {
      * @return 已注册接收器，由进程持有至退出。
      * Callers: HookRuntime.attach、HookDiagnosticsTest。
      */
-    fun register(context: Context, snapshot: () -> Bundle): BroadcastReceiver {
+    fun register(context: Context, runtime: (() -> Bundle)? = null, snapshot: () -> Bundle): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
             /**
              * 回答管理端发起的有序查询，不进行配置读写或后台发布。
@@ -33,7 +34,9 @@ internal object HookDiagnostics {
              */
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != ACTION || !isOrderedBroadcast) return
-                setResultExtras(Bundle().apply { putBundle(context.packageName, snapshot()) })
+                val report = if (runtime != null && intent.getBooleanExtra(RUNTIME_ONLY, false))
+                    runtime() else snapshot()
+                setResultExtras(Bundle().apply { putBundle(context.packageName, report) })
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION), PERMISSION, null,
@@ -60,7 +63,8 @@ internal object HookDiagnostics {
      * @return 当前进程报告；未运行时为空。
      * Callers: request。
      */
-    private suspend fun requestHost(context: Context, host: String): Bundle = suspendCancellableCoroutine { continuation ->
+    internal suspend fun requestHost(context: Context, host: String, runtimeOnly: Boolean = false): Bundle = suspendCancellableCoroutine { continuation ->
+        require(host in hosts)
         val resultReceiver = object : BroadcastReceiver() {
             /** 接收本次查询结果。@param context Toki 上下文。@param intent 查询 Intent。@return Unit。Callers: Android。 */
             override fun onReceive(context: Context, intent: Intent) {
@@ -68,7 +72,9 @@ internal object HookDiagnostics {
                 if (continuation.isActive) continuation.resume(result)
             }
         }
-        context.sendOrderedBroadcast(Intent(ACTION).setPackage(host).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY),
+        val intent = Intent(ACTION).setPackage(host).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+        if (runtimeOnly) intent.putExtra(RUNTIME_ONLY, true)
+        context.sendOrderedBroadcast(intent,
             null, resultReceiver, null, 0, null, null)
     }
 }

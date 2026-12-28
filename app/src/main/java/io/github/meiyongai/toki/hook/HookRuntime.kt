@@ -16,8 +16,10 @@ import java.util.UUID
 
 /** 所有功能共用的注册事务与会话诊断；不保存视频、作者或用户关键词。 */
 internal object HookRuntime {
+    private fun monotonicTime(): Long = runCatching { SystemClock.elapsedRealtime() }
+        .getOrElse { System.currentTimeMillis() }
     private val session = UUID.randomUUID().toString()
-    private val started = SystemClock.elapsedRealtime()
+    private val started = monotonicTime()
     private val features = Bundle()
     private val handles = mutableMapOf<String, MutableList<XposedInterface.HookHandle>>()
     private val resources = mutableMapOf<String, MutableList<AutoCloseable>>()
@@ -69,9 +71,46 @@ internal object HookRuntime {
      * Callers: TokiModule.hookApplication。
      */
     @Synchronized fun attach(value: Context) {
-        if (hostContext == null) hostContext = value.applicationContext
-        if (receiver != null || process != value.packageName) return
-        receiver = HookDiagnostics.register(value.applicationContext, ::snapshot)
+        val app = value.applicationContext ?: value
+        if (hostContext == null) hostContext = app
+        if (receiver != null || !shouldAttachDiagnostics(process, app.packageName,
+                runCatching { android.app.Application.getProcessName() }.getOrNull())) return
+        receiver = HookDiagnostics.register(app, ::runtimeSnapshot, ::snapshot)
+    }
+
+    /**
+     * Keep the diagnostic receiver in the host's main process even when the
+     * framework callback arrives before the module process name is populated,
+     * or reports a wrapper name. The platform process name is authoritative
+     * when available and prevents child processes from registering a competing
+     * receiver.
+     */
+    internal fun shouldAttachDiagnostics(startedProcess: String, hostPackage: String,
+        actualProcess: String?): Boolean {
+        val actual = actualProcess?.trim().orEmpty()
+        if (actual.isNotEmpty()) return actual == hostPackage
+        val started = startedProcess.trim()
+        return started.isEmpty() || started == hostPackage
+    }
+
+    // Always report constants compiled into the running module. The package manager
+    // may already see a newer APK while this process still runs the previous code.
+    private fun Bundle.putModuleBuild() {
+        putString("moduleVersion", io.github.meiyongai.toki.subtitle.BuildConfig.VERSION_NAME)
+        putInt("moduleVersionCode", io.github.meiyongai.toki.subtitle.BuildConfig.VERSION_CODE)
+        putString("moduleBuild", io.github.meiyongai.toki.subtitle.BuildConfig.TOKI_BUILD_ID)
+    }
+
+    /** A small foreground status reply. Do not serialize the full trial log on every progress check. */
+    private fun runtimeSnapshot() = Bundle().apply {
+        putModuleBuild()
+        putInt("runtimeProtocol", 1)
+        putString("process", process)
+        putLong("updated", System.currentTimeMillis())
+        HostScanController.session.manualReceipt?.let {
+            putString("scanRequest", it.requestId)
+            putString("scanPhase", it.phase.name)
+        }
     }
 
     /** 更新适配状态。@param value 无敏感数据的状态说明。@return Unit。Callers: HostSymbols。 */
@@ -88,7 +127,7 @@ internal object HookRuntime {
         state("HostSymbols", if (failed.isEmpty()) "适配结果已应用" else "部分适配")
         for ((parent, children) in mapOf(
             "VideoTranslateHook" to listOf("TranslationReverseGate", "CaptionConsumerGate", "CaptionFallback", "CaptionOriginalVisibility", "SubtitleLanguage", "SubtitleExcludedLanguages", "SubtitleFeature", "SubtitleRendererBinding", "SubtitleCleanFrames", "SubtitleFeedPrefetch", "SubtitleMenu", "DescriptionNativeTranslation", "DescriptionTranslation", "CaptionMenuGate"),
-            "CommentTranslateHook" to listOf("CommentTranslationGate", "CommentRequestTranslation", "CommentResponseTranslation", "CommentPollTranslation"),
+            "CommentTranslateHook" to listOf("CommentTranslationGate", "CommentRequestTranslation", "CommentResponseTranslation", "CommentRowTranslation", "CommentPollTranslation"),
             "DownloadHook" to listOf("DownloadSource"),
             "SharePanelCleanupHook" to listOf("SharePanelRecipients"),
             "AutoScrollHook" to listOf("AutoScrollBehavior"),
@@ -113,7 +152,7 @@ internal object HookRuntime {
      * Callers: TokiModule。
      */
     fun install(feature: String, install: () -> Unit) {
-        val installStarted = SystemClock.elapsedRealtime()
+        val installStarted = monotonicTime()
         event("TokiHookRuntime", "开始注册 feature=$feature")
         val scope = synchronized(this) {
             // Repeated package/configuration callbacks must remain fail-closed, not crash the host.
@@ -136,7 +175,7 @@ internal object HookRuntime {
             if (error !is Exception && error !is LinkageError) throw error
             failure(feature, error, "注册失败，已撤销")
         } finally {
-            event("TokiHookRuntime", "结束注册 feature=$feature elapsedMs=${SystemClock.elapsedRealtime() - installStarted} active=${scope.active} committed=${scope.committed}")
+            event("TokiHookRuntime", "结束注册 feature=$feature elapsedMs=${monotonicTime() - installStarted} active=${scope.active} committed=${scope.committed}")
         }
     }
 
@@ -346,8 +385,7 @@ internal object HookRuntime {
         val operations = io.github.meiyongai.toki.subtitle.provider.OperationDiagnostics.capture()
         putString("operations", operations.first)
         putString("operationBrief", operations.second)
-        putString("moduleVersion", io.github.meiyongai.toki.subtitle.BuildConfig.VERSION_NAME)
-        putInt("moduleVersionCode", io.github.meiyongai.toki.subtitle.BuildConfig.VERSION_CODE)
+        putModuleBuild()
         putInt("androidSdk", android.os.Build.VERSION.SDK_INT)
         hostContext?.let { app ->
             @Suppress("DEPRECATION")

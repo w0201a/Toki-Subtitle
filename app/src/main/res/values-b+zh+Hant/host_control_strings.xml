@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_control_title">控制 TikTok</string>
+    <string name="host_control_summary">啟動、結束或重新啟動 · ADB / Shizuku</string>
+    <string name="host_control_no_launcher">找不到啟動入口，未對 TikTok 執行操作。</string>
+    <string name="host_control_stop_failed">無法確認 TikTok 是否已結束，請檢查 Shizuku 後重試。</string>
+    <string name="host_control_stopped">已結束 TikTok。</string>
+    <string name="host_control_start_failed">無法啟動 TikTok，請確認應用程式已安裝並啟用。</string>
+    <string name="host_control_stopped_start_failed">TikTok 已結束，但無法重新開啟。請點選「啟動」重試。</string>
+    <string name="host_control_root_failed">Root 重新啟動失敗，請檢查 Toki 的 su 授權。</string>
+    <string name="host_control_permission_failed">無法要求授權，請確認 Shizuku 正在執行後重試。</string>
+    <string name="host_control_denied">授權遭拒，請在 Shizuku 管理器中允許 Toki。</string>
+    <string name="host_control_manager_failed">無法開啟 Shizuku，請從應用程式清單手動開啟。</string>
+    <string name="host_control_checking">正在檢查 Shizuku 授權…</string>
+    <string name="host_control_missing">請安裝 Shizuku 並透過 ADB 啟動服務，之後可授權結束或重新啟動 TikTok。</string>
+    <string name="host_control_offline">Shizuku 未連線。請開啟管理器，依照 ADB 啟動說明執行服務。</string>
+    <string name="host_control_unsupported">目前的 Shizuku 版本不受支援，請更新後重新啟動服務。</string>
+    <string name="host_control_requestable">授權 Toki 使用 Shizuku 後可結束或重新啟動 TikTok。僅啟動無需授權。</string>
+    <string name="host_control_adb">Shizuku · 已授權 ADB</string>
+    <string name="host_control_root">Shizuku · 已授權 Root</string>
+    <string name="host_control_permit">要求 Shizuku 授權</string>
+    <string name="host_control_manager">開啟 Shizuku 管理器</string>
+    <string name="host_control_warning">結束或重新啟動 TikTok 可能會遺失未儲存的內容。</string>
+    <string name="host_control_start">啟動</string>
+    <string name="host_control_stop">結束</string>
+    <string name="host_control_restart">重新啟動</string>
+    <string name="host_control_root_restart">使用 Root（su）重新啟動</string>
+    <string name="host_permission_wait">正在等待授權…</string>
+    <string name="host_su_title">Root · 應用控制</string>
+    <string name="host_adb_title">LSPatch · Shizuku（ADB）</string>
+    <string name="host_su_permit">請求 Root 授權</string>
+    <string name="host_su_granted">已取得 Root 授權</string>
+    <string name="host_su_requestable">允許 Toki 使用 su 後，可結束或重新啟動 TikTok。</string>
+    <string name="host_su_denied">未取得 Root 授權。可檢查權限或手動重試。</string>
+    <string name="host_su_stop_failed">無法結束 TikTok，請檢查 Root 授權。</string>
+    <string name="host_permission_scope">啟動 TikTok 無需授權。取得權限無法證明模組已注入。</string>
+    <string name="toki_current_changes">重新設計導覽和設定頁面。改善捲動留言和展開回覆時的翻譯顯示。宿主載入新版模組後，模組變更才會生效。</string>
+    <string name="toki_sample_running">正在取樣…</string>
+    <string name="toki_sample_start">手動取樣</string>
+    <string name="toki_sample_report">效能取樣</string>
+    <string name="toki_sync_ready">設定變更會自動同步到獨立 Toki。</string>
+    <string name="toki_nav_title">Toki 字幕版</string>
+    <string name="toki_settings_filter">尋找設定分類</string>
+    <string name="toki_filter_empty">沒有符合的分類，請嘗試其他關鍵字。</string>
+    <string name="toki_clear_filter">清除搜尋</string>
+</resources>

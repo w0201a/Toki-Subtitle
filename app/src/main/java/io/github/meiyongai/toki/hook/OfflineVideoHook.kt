@@ -78,7 +78,7 @@ internal object OfflineVideoHook {
             if (!current(target) || !life.longPress) return
             val activity = target.activity.get() ?: return
             val owner = target.owner.get() ?: return
-            val video = contract.read(owner)?.takeIf { it.id == target.id && it.offline } ?: return
+            val video = contract.read(owner)?.takeIf { it.id == target.id && it.offline && it.view === target.view.get() } ?: return
             if (!busy.compareAndSet(false, true)) { HostSettingsEntry.showMessage(R.string.offline_video_busy); return }
             val app = activity.applicationContext
             val configured = if (ConfigClient.getBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED))
@@ -133,7 +133,7 @@ internal object OfflineVideoHook {
                         HookRuntime.event(FEATURE, "local export unavailable: insufficient sample memory")
                         R.string.offline_video_export_failed
                     } finally { busy.set(false) }
-                    main.post { if (!life.closed) HostSettingsEntry.showMessage(message) }
+                    main.post { if (exportActive()) HostSettingsEntry.showMessage(message) }
                 }
                 HostSettingsEntry.showMessage(R.string.offline_video_saving)
             } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -145,7 +145,7 @@ internal object OfflineVideoHook {
             if (!current(target)) return false
             val screen = target.activity.get()?.takeIf { !it.isFinishing && !it.isDestroyed } ?: return false
             val owner = target.owner.get() ?: return false
-            val video = contract.read(owner)?.takeIf { it.id == target.id && it.offline } ?: return false
+            val video = contract.read(owner)?.takeIf { it.id == target.id && it.offline && it.view === target.view.get() } ?: return false
             val existing = comments
             if (existing?.isShowing == true) return true
             closeMenu()
@@ -347,26 +347,31 @@ internal object OfflineVideoHook {
             }
             return false
         }
+        fun bindSelected(owner: Any, video: OfflineVideoContract.Video) {
+            val activity = activity(video.view.context) ?: run {
+                state.select(owner, video.id, video.offline, rebound = binding != null)
+                cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = null; return
+            }
+            val previous = binding
+            val changed = previous == null || previous.owner.get() !== owner || previous.id != video.id ||
+                previous.offline != video.offline || previous.view.get() !== video.view || previous.activity.get() !== activity
+            if (!changed) return
+            state.select(owner, video.id, video.offline, rebound = true)
+            cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = Binding(owner, video, activity)
+            HookRuntime.count(FEATURE, if (video.offline) "已绑定选中离线卡片" else "已绑定选中在线卡片")
+            if (video.offline) OfflineCommentDownloadHook.passive(video.model)
+            val dispatch = activity.javaClass.getMethod("dispatchTouchEvent", MotionEvent::class.java)
+            if (activities.add(dispatch)) module.trackHook(FEATURE, dispatch, requiresConfiguration = false).intercept { chain ->
+                if (touch(chain.thisObject as Activity, chain.args[0] as MotionEvent)) true else chain.proceed()
+            }
+        }
         fun select(owner: Any) {
             if (life.closed || !life.enabled || Looper.myLooper() != main.looper) return
             val video = contract.read(owner) ?: run {
                 HookRuntime.count(FEATURE, "卡片绑定缺少模型或播放器")
                 cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = null; state.select(owner, "", true); return
             }
-            state.select(owner, video.id, video.offline)
-            val activity = activity(video.view.context) ?: run { cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = null; return }
-            val previous = binding
-            val changed = previous == null || previous.owner.get() !== owner || previous.id != video.id ||
-                previous.offline != video.offline || previous.view.get() !== video.view || previous.activity.get() !== activity
-            if (changed) {
-                cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = Binding(owner, video, activity)
-                HookRuntime.count(FEATURE, if (video.offline) "已绑定选中离线卡片" else "已绑定选中在线卡片")
-                if(video.offline)OfflineCommentDownloadHook.passive(video.model)
-            }
-            val dispatch = activity.javaClass.getMethod("dispatchTouchEvent", MotionEvent::class.java)
-            if (activities.add(dispatch)) module.trackHook(FEATURE, dispatch, requiresConfiguration = false).intercept { chain ->
-                if (touch(chain.thisObject as Activity, chain.args[0] as MotionEvent)) true else chain.proceed()
-            }
+            bindSelected(owner, video)
         }
         for (method in listOf(contract.selected, contract.resumed)) {
             module.trackHook(FEATURE, method, requiresConfiguration = false).intercept { chain ->
@@ -379,12 +384,19 @@ internal object OfflineVideoHook {
         module.trackHook(FEATURE, contract.progress, requiresConfiguration = false).intercept { chain ->
             val owner = chain.thisObject
             val id = chain.args[0] as? String
-            if (owner != null && id != null && state.owns(owner, id)) select(owner)
+            if (owner != null && !id.isNullOrBlank() && !life.closed && life.enabled && Looper.myLooper() == main.looper &&
+                (state.owns(owner, id) || state.awaitingVideo(owner))) {
+                // Ignore delayed progress for an old model on the same recycled holder.
+                contract.read(owner)?.takeIf { it.id == id }?.let { bindSelected(owner, it) }
+            }
             chain.proceed()
         }
         for (method in contract.released) module.trackHook(FEATURE, method, requiresConfiguration = false).intercept { chain ->
             val owner = chain.thisObject
-            if (binding?.owner?.get() === owner) { cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = null; if (owner != null) state.retire(owner) }
+            if (owner != null) {
+                if (binding?.owner?.get() === owner) { cancelTouch(); closeMenu(closeComments = !CommentCoreRollout.enabled()); binding = null }
+                state.retire(owner)
+            }
             chain.proceed()
         }
         module.trackHook(FEATURE, Activity::class.java.getDeclaredMethod("onPause"), requiresConfiguration = false).intercept { chain ->

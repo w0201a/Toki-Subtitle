@@ -11,12 +11,17 @@ internal class OfflinePlaybackState {
     @Volatile var revision = 0L
         private set
 
-    @Synchronized fun select(holder: Any, id: String, offline: Boolean) {
-        if (owner.get() !== holder || video != id || this.offline != offline) revision++
-        owner = WeakReference(holder); video = id; this.offline = offline
+    @Synchronized fun select(holder: Any, id: String, offline: Boolean, rebound: Boolean = false) {
+        val changedOwner = owner.get() !== holder
+        if (changedOwner || video != id || this.offline != offline || rebound) revision++
+        if (changedOwner) owner = WeakReference(holder)
+        video = id; this.offline = offline
     }
     @Synchronized fun owns(holder: Any?, id: String): Boolean =
-        id.isNotBlank() && owner.get() === holder && video == id
+        holder != null && id.isNotBlank() && owner.get() === holder && video == id
+
+    /** Selection may run before a player exists. A neighbouring holder cannot claim that pending selection. */
+    @Synchronized fun awaitingVideo(holder: Any): Boolean = owner.get() === holder && video.isBlank()
     @Synchronized fun retire(holder: Any) {
         if (owner.get() !== holder) return
         owner.clear(); video = ""; revision++ // Preserve known content classification; it does not choose the networking policy.

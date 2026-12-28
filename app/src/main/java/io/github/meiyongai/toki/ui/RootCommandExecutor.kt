@@ -5,6 +5,8 @@ import android.util.Log
 import io.github.meiyongai.toki.subtitle.hook.TokiModule
 import java.io.BufferedReader
 import java.io.IOException
+import java.io.File
+import io.github.meiyongai.toki.subtitle.ui.screen.rootIdentity
 import java.util.concurrent.TimeUnit
 import io.github.meiyongai.toki.subtitle.provider.HostRestartPolicy
 
@@ -19,6 +21,45 @@ internal data class HostRestartResult(val success: Boolean, val message: String)
 object RootCommandExecutor {
 
     private const val TAG = "TokiRootExecutor"
+
+    /** Presence is only a routing hint. A successful, read-only UID probe is required for access. */
+    internal fun suBinary(): File? = try {
+        val path = System.getenv("PATH").orEmpty().split(File.pathSeparatorChar)
+        (path + listOf("/system/bin", "/system/xbin", "/sbin", "/su/bin", "/debug_ramdisk"))
+            .asSequence().filter { it.startsWith("/") }.distinct()
+            .map { File(it, "su") }.firstOrNull { it.isFile && it.canExecute() && !it.canWrite() }
+    } catch (_: SecurityException) { null }
+
+    internal fun requestAccess(): Boolean {
+        val binary = suBinary() ?: return false
+        val process = try {
+            ProcessBuilder(binary.absolutePath, "-c", "/system/bin/id -u").start()
+        } catch (_: IOException) { return false }
+        return try {
+            process.waitFor(30, TimeUnit.SECONDS) &&
+                rootIdentity(process.exitValue(), process.inputStream.bufferedReader().use { it.readText() })
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
+        } catch (_: IOException) { false }
+        finally {
+            if (process.isAlive) process.destroyForcibly()
+            process.inputStream.close()
+            process.errorStream.close()
+            process.outputStream.close()
+        }
+    }
+
+    internal fun stopPackage(context: Context, target: String): Boolean {
+        val binary = suBinary() ?: return false
+        val args = HostRestartPolicy.stopArguments(target, context.applicationInfo.uid)
+        val process = ProcessBuilder(binary.absolutePath, "-c", args.joinToString(" ")).start()
+        return try {
+            process.waitFor(20, TimeUnit.SECONDS) && process.exitValue() == 0
+        } finally {
+            if (process.isAlive) process.destroyForcibly()
+        }
+    }
 
     /**
      * 重启目标 TikTok 宿主应用进程。
@@ -66,7 +107,7 @@ object RootCommandExecutor {
         val userId = context.applicationInfo.uid / 100000
         val command = HostRestartPolicy.command(targetPackage, component.flattenToString(), userId)
         val process = try {
-            ProcessBuilder("su", "-c", command)
+            ProcessBuilder(suBinary()?.absolutePath ?: return HostRestartResult(false, "Root 不可用"), "-c", command)
                 .redirectErrorStream(true)
                 .start()
         } catch (e: IOException) {

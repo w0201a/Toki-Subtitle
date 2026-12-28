@@ -65,7 +65,7 @@ class HostSettingsDialogTest {
             // Language is a toolbar menu action now; toggle it off and verify
             // the actual unified category hub, not removed legacy text buttons.
             compose.onNodeWithContentDescription("More actions").performClick()
-            compose.onNodeWithText("App language").performClick()
+            compose.onNodeWithTag("host-language").assertIsDisplayed().performClick()
             compose.onNodeWithTag("settings-category-SUBTITLES").assertIsDisplayed()
             compose.runOnUiThread { ConfigClient.putString(dialog.context,"subtitle_size","30") }
             assertEquals("30",ConfigClient.requestedSnapshot().string("subtitle_size"))

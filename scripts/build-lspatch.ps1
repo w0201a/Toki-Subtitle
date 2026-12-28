@@ -1,4 +1,5 @@
 param([string]$ApiAar)
+$workers = if ($env:TOKI_BUILD_WORKERS -match '^[1-9][0-9]?$') { [int]$env:TOKI_BUILD_WORKERS } else { 1 }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 # A local build must not bypass the user's basic-check-before-compilation gate.
@@ -12,7 +13,7 @@ if (-not $ApiAar) {
 if (-not $ApiAar) { throw 'Resolve the modern Debug dependencies first or pass -ApiAar.' }
 python -X utf8 scripts/prepare-lspatch.py $ApiAar
 if ($LASTEXITCODE -ne 0) { throw 'API relocation failed' }
-& ./gradlew.bat :app:assembleLspatch -PtokiLegacy=true --no-daemon --max-workers=1 @args
+& ./gradlew.bat :app:assembleLspatch -PtokiLegacy=true --no-daemon "--max-workers=$workers" @args
 if ($LASTEXITCODE -ne 0) { throw 'LSPatch build failed' }
 
 python -X utf8 scripts/verify-lspatch.py app/build/outputs/apk/lspatch/app-lspatch.apk

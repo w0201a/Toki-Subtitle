@@ -51,7 +51,7 @@ object ConfigSchema {
         "ImmersiveFullScreenHook" to listOf("immersive_full_screen"),
         "LiveSwipeLockHook" to listOf("live_swipe_lock_enabled"),
         "HdrPlaybackHook" to listOf("hdr_playback_disabled"),
-        "HoldSpeedGestureHook" to listOf("hold_speed_down_lock_enabled"),
+        "HoldSpeedGestureHook" to listOf("hold_speed_down_lock_enabled", "edge_hold_speed_enabled"),
         "AutoScrollHook" to listOf("auto_scroll_unlock"),
         "DownloadHook" to listOf("download_force_no_watermark", "download_path_enabled"),
         "MusicUnlockHook" to listOf("music_unlock"),

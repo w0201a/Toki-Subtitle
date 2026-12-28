@@ -120,7 +120,8 @@ internal object OfflineCommentDownloadHook {
                     OfflineCommentArchive.status(app, account, video, "pending")
                 }
                 if (!first && (row.optBoolean("firstPage") || row.optBoolean("sourceReady") || row.optLong("cursor") > 0L || row.optBoolean("rootPhase") || row.getJSONArray("roots").length() > 0)) {
-                    row.put("cursor", 0L).put("roots", JSONArray()).put("rootPhase", false)
+                    row.put("cursor", 0L).put("roots", JSONArray()).put("rootPhase", false).put("nextReply", false)
+                        .put("stalledReplies", JSONObject()).put("sourceNoGrowth", 0).put("sourceIncomplete", false)
                         .put("sourceReady", false).put("translationReady", false).put("mediaReady", false).put("state", "pending")
                         .put("sourceRevision", row.optLong("sourceRevision") + 1L)
                 }
@@ -185,7 +186,7 @@ internal object OfflineCommentDownloadHook {
             val oldRoots = job.getJSONArray("roots")
             val roots = JSONArray()
             val archived = OfflineCommentArchive.scoped(app, account, video, limits)?.snapshot
-            val rootIds = (0 until oldRoots.length()).mapTo(hashSetOf()) { oldRoots.getJSONObject(it).getString("id") }
+            val rootIds = OfflineCommentDownloadProgress.knownReplies(job)
             for (candidate in selected) {
                 if (candidate.parentId.isNotBlank() || candidate.depth != 0 || candidate.id in rootIds) continue
                 val cursor = archived?.replyCursors?.get(candidate.id)
@@ -202,9 +203,11 @@ internal object OfflineCommentDownloadHook {
                 roots.getJSONObject(0).getString("id") else ""
             val cursor = upgrade?.cursor ?: if (root.isNotEmpty()) roots.getJSONObject(0).getLong("cursor") else job.optLong("cursor")
             if (job.optBoolean("rootPhase") && roots.length() == 0 && upgrade == null) {
-                jobs.change(key, job.optLong("epoch")) { it.put("sourceReady", true).put("sourceIncomplete", !OfflineCommentArchive.coverage(app, account, video))
-                        .put("limited", limits.rootCount(selected) >= limit).put("state", "pending") }
-                OfflineCommentArchive.bounded(app, account, video, limit, !(try { OfflineCommentArchive.coverage(app, account, video) } catch (_: Exception) { false }))
+                val covered = OfflineCommentArchive.coverage(app, account, video)
+                val quota = limits.rootCount(selected) >= limit && selected.all { it.mediaKnown }
+                if (!active(job) || !jobs.finishSource(key, job, covered, quota)) return
+                OfflineCommentArchive.bounded(app, account, video, limit, quota && !covered)
+                OfflineCommentArchive.status(app, account, video, jobs.get(key)?.optString("state") ?: "pending")
                 return
             }
             val model = reader.parseModel(OfflineCommentArchive.model(app, account, video))
@@ -232,7 +235,7 @@ internal object OfflineCommentDownloadHook {
             if (upgrade == null) {
                 val next = OfflineCommentDownloadProgress.advance(cursor, page)
                 if (root.isEmpty()) {
-                    val known = (0 until roots.length()).map { roots.getJSONObject(it).getString("id") }.toMutableSet()
+                    val known = OfflineCommentDownloadProgress.knownReplies(job)
                     page.rows.filter { it.depth == 0 && it.parentId.isBlank() && it.replyCount > page.rows.count { child -> child.parentId == it.id } }
                         .forEach { if (known.add(it.id)) roots.put(JSONObject().put("id", it.id).put("cursor", 0L)) }
                     val noGrowth = OfflineCommentDownloadProgress.noGrowth(job.optInt("sourceNoGrowth"),
@@ -245,10 +248,7 @@ internal object OfflineCommentDownloadHook {
                     }
                     job.put("nextReply", true)
                 } else {
-                    val remaining = JSONArray()
-                    for (i in 1 until roots.length()) remaining.put(roots.get(i))
-                    if (next != null) remaining.put(roots.getJSONObject(0).put("cursor", next))
-                    job.put("roots", remaining).put("nextReply", false)
+                    OfflineCommentDownloadProgress.advanceReply(job, next, selected, after, limits)
                 }
             }
             val quota = limits.rootCount(after) >= limit && job.getJSONArray("roots").let { queue ->
@@ -257,11 +257,12 @@ internal object OfflineCommentDownloadHook {
             val ended = job.optBoolean("rootPhase") && job.getJSONArray("roots").length() == 0
             val covered = ended && OfflineCommentArchive.coverage(app, account, video)
             check(active(job))
-            jobs.change(key, job.optLong("epoch")) { row ->
+            val savedProgress = jobs.changeSource(key, job) { row ->
                 if (ended && !covered && !quota) row.put("coverageFailures", row.optInt("coverageFailures") + 1)
                 else if (covered || quota) row.put("coverageFailures", 0)
                 row.put("cursor", job.optLong("cursor"))
                     .put("roots", job.getJSONArray("roots"))
+                    .put("stalledReplies", job.optJSONObject("stalledReplies") ?: JSONObject())
                     .put("rootPhase", job.optBoolean("rootPhase"))
                     .put("sourceNoGrowth", job.optInt("sourceNoGrowth"))
                     .put("sourceIncomplete", ended && !covered && !quota || job.optBoolean("sourceIncomplete"))
@@ -271,6 +272,7 @@ internal object OfflineCommentDownloadHook {
                     .put("sourceRevision", row.optLong("sourceRevision") + 1L)
                     .put("sourceAttempts", 0).put("sourceRetryAt", 0L).put("state", "pending")
             }
+            if (!savedProgress) return
             OfflineCommentArchive.bounded(app, account, video, limit, quota && !covered)
             if (ended && !covered && !quota) HookRuntime.event(FEATURE, "server exhausted before coverage; saved partial archive retained")
             OfflineCommentArchive.status(app, account, video, "pending")

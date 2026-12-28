@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edge_hold_title">Edge hold speed and reverse</string>
+    <string name="edge_hold_hint">Hold either video edge for 2×. Slide up or down for 1.5×, 2× or 3×. Swipe sideways within 0.4 seconds of activation to reverse. After changing speed or waiting, swipe sideways to lock or unlock. Release while unlocked to finish.</string>
+    <string name="edge_hold_reverse_hint">Reverse needs a complete local video and compatible playback controls. It is silent. Hold the edge again and swipe sideways to unlock. This mode replaces the slide-down gesture while enabled.</string>
+    <string name="edge_hold_unavailable">Reverse unavailable</string>
+    <string name="edge_hold_no_rate">Speed control unavailable</string>
+    <string name="edge_hold_preparing">Loading reverse…</string>
+    <string name="edge_hold_locked">Locked</string>
+    <string name="edge_hold_reverse">Reverse</string>
+</resources>

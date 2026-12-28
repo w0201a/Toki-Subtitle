@@ -5,7 +5,9 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import io.github.meiyongai.toki.subtitle.ui.component.TokiMark
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -42,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -67,7 +71,29 @@ import io.github.meiyongai.toki.subtitle.util.LSPosedStatus
 import io.github.meiyongai.toki.subtitle.util.LSPosedStatusHelper
 import io.github.meiyongai.toki.subtitle.ui.LocalAppLanguage
 import io.github.meiyongai.toki.subtitle.util.TikTokInstallStatus
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.meiyongai.toki.subtitle.hook.HostCompatibilityPreview
 import io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper
+
+/** Restore the selected package on resume, falling back if it has been removed. */
+@Composable
+internal fun currentInstalledHost(): TikTokInstallStatus {
+    val app = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var status by remember { mutableStateOf(TikTokInstallStatus(isInstalled = false)) }
+    LaunchedEffect(app, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            HostCompatibilityPreview.selection.collect {
+                status = withContext(Dispatchers.IO) {
+                    TikTokVersionHelper.getInstalledTikTokStatus(app, HostCompatibilityPreview.preferredHost(app))
+                }
+            }
+        }
+    }
+    return status
+}
 
 /**
  * 模块管理端首页视图（HomeScreen）。
@@ -90,23 +116,18 @@ import io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper
  *     - `io.github.meiyongai.toki.subtitle.ui.MainActivity`: 底部导航栏切换至首页时的内容渲染。
  */
 @Composable
-fun HomeScreen(
+internal fun HomeScreen(
     scrollState: ScrollState = rememberScrollState(),
+    access: ShellAccess = ShellAccess.HIDDEN,
+    requesting: Boolean = false,
+    onControlClick: (() -> Unit)? = null,
     onHookStatusClick: () -> Unit,
     onLanguageClick: () -> Unit
 ) {
     val strings = LocalContext.current.resources
     val context = LocalContext.current
     val lsposedStatus by LSPosedStatusHelper.status.collectAsState()
-    var tikTokStatus by remember { mutableStateOf(TikTokInstallStatus(isInstalled = false)) }
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            val status = TikTokVersionHelper.getInstalledTikTokStatus(context)
-            withContext(Dispatchers.Main) {
-                tikTokStatus = status
-            }
-        }
-    }
+    val tikTokStatus = currentInstalledHost()
     val currentLanguage = LocalAppLanguage.current.language
     var isIconHidden by remember { mutableStateOf(LauncherIconController.isIconHidden(context)) }
     var showSponsorDialog by remember { mutableStateOf(false) }
@@ -120,24 +141,46 @@ fun HomeScreen(
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        Text("Toki Subtitle", style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.padding(top = 4.dp, bottom = 6.dp))
-        Text(strings.getString(R.string.toki_settings_intro), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 18.dp))
-
-        RootOnlyReleaseNotice()
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // === 1. LSPosed 激活状态卡片 ===
-        LSPosedStatusCard(lsposedStatus = lsposedStatus)
+        Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TokiMark()
+            Column(Modifier.weight(1f)) {
+                Text("Toki Subtitle", style = MaterialTheme.typography.headlineSmall)
+                Text(strings.getString(R.string.toki_settings_intro), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val host = tikTokStatus.packageName
+        val request = currentManualRequest(host)
+        val runtime = hostRuntimeState(host, request)
+        val message = runtime.message
+        LSPosedStatusCard(lsposedStatus, runtime)
+        if (access.visible && onControlClick != null) {
+            Spacer(Modifier.height(8.dp))
+            PermissionNotice(access, requesting, onControlClick)
+        }
+        if (host != null && request != null) key(host, request) {
+            SavedLocalCheck(host, request, allowRetry = shouldOfferLocalCheck(message))
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         // === 2. 宿主应用适配 Section ===
         HostStatusSection(tikTokStatus = tikTokStatus)
+        if (onControlClick != null) PreferenceItem(
+            title = strings.getString(R.string.host_control_title),
+            summary = strings.getString(when {
+                access.direct -> R.string.host_su_title
+                access.visible -> R.string.host_adb_title
+                else -> R.string.host_control_start
+            }),
+            shape = getGroupedShape(0, 2),
+            icon = Icons.Outlined.PowerSettingsNew,
+            onClick = onControlClick
+        )
         PreferenceItem(
             title = strings.getString(R.string.page_hook_status),
-            shape = getGroupedShape(0, 1),
+            shape = if (onControlClick == null) getGroupedShape(0, 1) else getGroupedShape(1, 2),
             icon = Icons.Outlined.Code,
             onClick = onHookStatusClick
         )
@@ -211,11 +254,7 @@ fun HomeScreen(
 }
 
 /**
- * LSPosed 框架激活状态展示卡片。
- *
- * 采用精致紧凑的 Material 3 Surface 呈现：
- * - 激活状态：采用主题色 primaryContainer 与绿色系指示图标，展示「已激活」与详细运行环境文本；
- * - 未激活状态：采用 errorContainer 与警示图标，展示「未激活」与未绑定说明。
+ * 本地模式显示内嵌模块与实际回执，框架模式显示配置同步状态。
  *
  * Args:
  *     lsposedStatus (LSPosedStatus): 当前探测到的框架运行状态模型。
@@ -227,55 +266,82 @@ fun HomeScreen(
  *     - `io.github.meiyongai.toki.subtitle.ui.screen.HomeScreen`: 首页顶部呈现模块运行状态。
  */
 @Composable
-private fun LSPosedStatusCard(lsposedStatus: LSPosedStatus) {
+internal fun LSPosedStatusCard(lsposedStatus: LSPosedStatus, runtime: HostRuntimeState) {
     val strings = LocalContext.current.resources
+    val hostMessage = runtime.message
+    val local = runtime.mode == HostPackageMode.LOCAL_TOKI
+    val mixed = runtime.mode == HostPackageMode.MIXED
+    val detecting = runtime.mode == null && hostMessage == R.string.host_runtime_checking
     val isActivated = lsposedStatus.isActivated && lsposedStatus.configurationSynced
 
-    val badgeColor = if (isActivated) {
+    val badgeColor = if (local || detecting || mixed) {
+        MaterialTheme.colorScheme.secondaryContainer
+    } else if (isActivated) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.errorContainer
     }
 
-    val iconColor = if (isActivated) {
+    val iconColor = if (local || detecting || mixed) {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    } else if (isActivated) {
         MaterialTheme.colorScheme.primary
     } else {
         MaterialTheme.colorScheme.error
     }
 
-    val statusTitle = if (isActivated) strings.getString(R.string.home_activated) else strings.getString(R.string.home_inactive)
-    val statusDetails = if (lsposedStatus.isActivated) lsposedStatus.details else strings.getString(R.string.home_activation_missing)
+    val statusTitle = strings.getString(when {
+        mixed -> R.string.host_mixed_loaders
+        local -> R.string.host_local_mode
+        detecting -> R.string.host_runtime_checking
+        isActivated -> R.string.host_framework_connected
+        lsposedStatus.isActivated -> R.string.host_framework_sync_pending
+        else -> R.string.home_inactive
+    })
+    val statusDetails = when {
+        mixed -> strings.getString(R.string.host_mixed_loaders_details)
+        local && runtime.moduleDiffers -> strings.getString(R.string.host_local_module_differs)
+        local -> strings.getString(R.string.host_local_mode_details)
+        detecting -> null
+        lsposedStatus.isActivated -> lsposedStatus.details
+        else -> strings.getString(R.string.home_activation_missing)
+    }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = MaterialTheme.shapes.large,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 20.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                shape = CircleShape,
+                shape = MaterialTheme.shapes.medium,
                 color = badgeColor,
-                modifier = Modifier.size(52.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (isActivated) Icons.Filled.CheckCircle else Icons.Filled.Cancel,
+                        imageVector = when {
+                            local || detecting || mixed -> Icons.Outlined.Code
+                            isActivated -> Icons.Filled.CheckCircle
+                            else -> Icons.Filled.Cancel
+                        },
                         contentDescription = statusTitle,
                         tint = iconColor,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.width(16.dp))
+            Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -284,12 +350,25 @@ private fun LSPosedStatusCard(lsposedStatus: LSPosedStatus) {
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = statusDetails,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (statusDetails != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(statusDetails, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (hostMessage != null && !detecting) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(strings.getString(hostMessage), style = MaterialTheme.typography.bodySmall,
+                        color = if (hostMessage == R.string.host_runtime_direct_dex ||
+                            hostMessage == R.string.host_scan_direct_wait || hostMessage == R.string.host_receipt_failed)
+                            MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                runtime.buildMessage?.let { build ->
+                    Spacer(Modifier.height(4.dp))
+                    Text(strings.getString(build), style = MaterialTheme.typography.bodySmall,
+                        color = if (build == R.string.host_build_different) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         }
     }

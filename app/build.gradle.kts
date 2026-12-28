@@ -13,6 +13,10 @@ if (releaseSigningPropertiesFile.isFile) {
 val hasReleaseSigning = releaseSigningPropertiesFile.isFile
 val productionUnified = providers.gradleProperty("tokiProduction").orNull == "true"
 val optimizeUnified = productionUnified || providers.gradleProperty("tokiOptimize").orNull == "true"
+// Both compilation steps of one distribution share this public build identifier.
+// A standalone Gradle invocation without a pairing ID must never claim a match.
+val tokiBuildId = providers.gradleProperty("tokiBuildId").orNull.orEmpty()
+require(tokiBuildId.isEmpty() || tokiBuildId.matches(Regex("[a-f0-9]{32}")))
 check(!productionUnified || hasReleaseSigning) { "Official unified build requires release signing" }
 
 android {
@@ -23,8 +27,9 @@ android {
         applicationId = "io.github.meiyongai.toki.subtitle"
         minSdk = 28
         targetSdk = 35
-        versionCode = 143
-        versionName = "2.1.23"
+        versionCode = 145
+        versionName = "2.1.25"
+        buildConfigField("String", "TOKI_BUILD_ID", "\"toki-build-$tokiBuildId\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 默认仍可构建通用包；真机调试包可只带目标 ABI。
         providers.gradleProperty("subtitleAbi").orNull?.let { ndk.abiFilters.add(it) }
@@ -84,6 +89,7 @@ android {
     }
 
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
     }
@@ -119,6 +125,8 @@ dependencies {
     add("lspatchCompileOnly", files("libs/xposed-api-82.jar"))
     add("universalCompileOnly", files("libs/xposed-api-82.jar"))
     implementation("io.github.libxposed:service:102.0.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.smali:dexlib2:2.5.2") {
         exclude(group = "com.google.guava", module = "guava")
     }
@@ -148,6 +156,15 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.17")
     // 仅用于本地多语言布局测量及交互回归，不进入模块 APK。
     testImplementation("androidx.compose.ui:ui-test-junit4")
+}
+
+// This payload implements the legacy callback. Advertising the modern entry as
+// well makes Vector select the private facade as a framework module and skip it.
+// Leave the modern metadata intact on the outer universal APK and normal builds.
+androidComponents {
+    onVariants(selector().withBuildType("lspatch")) { variant ->
+        variant.packaging.resources.excludes.add("META-INF/xposed/**")
+    }
 }
 
 // The LSPatch loader rejects modules defining io.github.libxposed.api.* even

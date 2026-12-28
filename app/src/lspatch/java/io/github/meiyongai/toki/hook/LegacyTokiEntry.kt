@@ -11,6 +11,8 @@ import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModuleInterface
+import io.github.meiyongai.toki.subtitle.provider.ConfigClient
+import io.github.meiyongai.toki.subtitle.provider.LocalHostPreferences
 import java.lang.reflect.Executable
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
@@ -30,22 +32,26 @@ class LegacyTokiEntry : IXposedHookLoadPackage, IXposedHookZygoteInit {
             object : XC_MethodHook() {
                 override fun afterHookedMethod(hook: MethodHookParam) {
                     val app = hook.thisObject as? Application ?: return
-                    if (app.packageName == param.packageName) start(app, param)
+                    if (app.packageName != param.packageName) return
+                    // LoadedApk.makeApplication publishes the Application only AFTER
+                    // attach returns. The onCreate hook normally wins this race.
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (app.applicationContext != null) start(app, param)
+                    }
                 }
             })
-        // LSPatch loads modules after Application.attach. Do not wait on an
-        // Instrumentation callback which its loader may already have passed.
+        // Start before the host onCreate when its application context is available.
         val callback = object : XC_MethodHook() {
             override fun beforeHookedMethod(hook: MethodHookParam) {
                 val app=hook.args[0] as? Application ?: return
-                if(app.packageName == param.packageName) start(app,param)
+                if(app.packageName == param.packageName && app.applicationContext != null) start(app,param)
             }
         }
         XposedBridge.hookMethod(Instrumentation::class.java.getMethod("callApplicationOnCreate",Application::class.java),callback)
         // Also cover an injector attaching after Application creation.
         val current = runCatching { Class.forName("android.app.ActivityThread")
             .getDeclaredMethod("currentApplication").invoke(null) as? Application }.getOrNull()
-        if(current?.packageName == param.packageName) start(current,param)
+        if(current?.packageName == param.packageName && current.applicationContext != null) start(current,param)
         XposedBridge.log("Toki legacy: entry loaded; waiting for host Application")
     }
     /** Exact-version recovery for the verified two-condition busy wait. */
@@ -104,7 +110,8 @@ class LegacyTokiEntry : IXposedHookLoadPackage, IXposedHookZygoteInit {
             val moduleInfo=checkNotNull(app.packageManager.getPackageArchiveInfo(path,0)?.applicationInfo) {
                 "Cannot read integrated module APK"
             }.apply { sourceDir=path;publicSourceDir=path }
-            val backend=LegacyFramework(moduleInfo)
+            val preferences = LocalHostPreferences(app)
+            val backend=LegacyFramework(moduleInfo, preferences)
             val module=TokiModule()
             module.attachFramework(backend.api) {}
             module.onModuleLoaded(object : XposedModuleInterface.ModuleLoadedParam {
@@ -121,12 +128,14 @@ class LegacyTokiEntry : IXposedHookLoadPackage, IXposedHookZygoteInit {
             }
             // Explicitly bind an already-created Application; instrumentation is
             // currently executing, so registering that same hook would be too late.
+            HookRuntime.onDispose("HostSession") { preferences.close() }
             module.onLegacyApplication(app)
             module.onPackageReady(host)
             android.util.Log.i("TokiLegacy","LSPatch host initialized: "+param.packageName)
             app.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 private var notified = false
                 override fun onActivityResumed(activity: android.app.Activity) {
+                    preferences.refresh()
                     if (!notified) {
                         notified = true
                         android.widget.Toast.makeText(activity, "Toki ${io.github.meiyongai.toki.subtitle.BuildConfig.VERSION_NAME} 已加载 · 长按首页打开设置", android.widget.Toast.LENGTH_LONG).show()
@@ -140,18 +149,22 @@ class LegacyTokiEntry : IXposedHookLoadPackage, IXposedHookZygoteInit {
                 override fun onActivitySaveInstanceState(a: android.app.Activity,b: android.os.Bundle) = Unit
             })
         } catch(error: Throwable) {
+            android.util.Log.e("TokiLegacy", "Toki legacy initialization failed: " + error.javaClass.simpleName)
             XposedBridge.log("Toki legacy initialization failed");XposedBridge.log(error)
             android.widget.Toast.makeText(app,"Toki 加载失败："+error.javaClass.simpleName,android.widget.Toast.LENGTH_LONG).show()
         }
     }
 }
 
-internal class LegacyFramework(private val info: ApplicationInfo) {
+internal class LegacyFramework(private val info: ApplicationInfo, preferences: LocalHostPreferences) {
     private val hooks=ConcurrentHashMap<Executable,LegacyHookChain>()
     val api: XposedInterface = Proxy.newProxyInstance(XposedInterface::class.java.classLoader,arrayOf(XposedInterface::class.java)) { _,method,args ->
         when(method.name) {
             "getModuleApplicationInfo" -> info
-            "getRemotePreferences" -> throw UnsupportedOperationException("LSPatch uses host-private Toki settings")
+            "getRemotePreferences" -> {
+                require(args?.firstOrNull() == ConfigClient.FRAMEWORK_GROUP)
+                preferences
+            }
             "getFrameworkName" -> "LSPatch legacy bridge"
             "getFrameworkVersion" -> "82"
             "getFrameworkVersionCode" -> 82L

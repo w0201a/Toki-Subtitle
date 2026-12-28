@@ -44,6 +44,15 @@ class TokiDialogsTest {
         assertEquals(dialog.context.getColor(R.color.toki_ui_on_accent), dialog.getButton(AlertDialog.BUTTON_POSITIVE).currentTextColor)
         dialog.dismiss(); owner.pause().stop().destroy()
     }
+    @Test @Config(qualifiers = "w900dp-h700dp-mdpi")
+    fun wideDialogIsCenteredAndKeepsAReadableWidth() {
+        val owner = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val dialog = TokiDialogs.builder(owner.get()).setTitle("Toki").setPositiveButton("Done", null).show()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(Gravity.CENTER, dialog.window!!.attributes.gravity)
+        assertEquals(540, dialog.window!!.attributes.width)
+        dialog.dismiss(); owner.pause().stop().destroy()
+    }
     @Test fun compactSegmentsKeepExclusiveSelectionAndClickCallbacks() {
         val owner = Robolectric.buildActivity(Activity::class.java).setup()
         val group = RadioGroup(owner.get())

@@ -12,6 +12,9 @@ import android.os.Binder
 import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
+import android.os.IInterface
+import android.os.RemoteException
+import org.lsposed.lspatch.IXposedServicePull
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,7 +84,43 @@ class FrameworkServicePullClientTest {
             init { attachInterface(null, "org.lsposed.lspatch.IXposedServicePull") }
             override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean = false
         }
-        assertThrows(IllegalStateException::class.java) { FrameworkServicePullClient.requestPush(unsupported) }
+        // The generated AIDL proxy returns false on this empty negative reply; never acceptance.
+        assertFalse(FrameworkServicePullClient.requestPush(unsupported))
+    }
+
+    @Test fun generatedMaintainerStubLocalAndProxyPathsPreserveAcceptance() {
+        for (accepted in listOf(true, false)) {
+            var localCalls = 0
+            val local = object : IXposedServicePull.Stub() {
+                override fun requestPush(): Boolean { localCalls++; return accepted }
+            }
+            assertEquals(accepted, FrameworkServicePullClient.requestPush(local))
+            assertEquals(1, localCalls)
+            var proxyCalls = 0
+            val remote = object : IXposedServicePull.Stub() {
+                override fun queryLocalInterface(descriptor: String): IInterface? = null
+                override fun requestPush(): Boolean { proxyCalls++; return accepted }
+            }
+            assertEquals(accepted, FrameworkServicePullClient.requestPush(remote))
+            assertEquals(1, proxyCalls)
+        }
+    }
+
+    @Test fun generatedProxyPreservesManagerExceptionWithoutFabricatingDelivery() {
+        val remote = object : IXposedServicePull.Stub() {
+            override fun queryLocalInterface(descriptor: String): IInterface? = null
+            override fun requestPush(): Boolean = throw SecurityException("unrecognised module uid")
+        }
+        assertThrows(SecurityException::class.java) { FrameworkServicePullClient.requestPush(remote) }
+    }
+
+    @Test fun generatedProxyDoesNotTreatDeadManagerAsAnAcceptedRequest() {
+        val remote = object : Binder() {
+            init { attachInterface(null, "org.lsposed.lspatch.IXposedServicePull") }
+            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
+                throw RemoteException("manager process died")
+        }
+        assertThrows(RemoteException::class.java) { FrameworkServicePullClient.requestPush(remote) }
     }
 
     @Test fun absentManagerDoesNotLaunchOrPollAnyComponent() {

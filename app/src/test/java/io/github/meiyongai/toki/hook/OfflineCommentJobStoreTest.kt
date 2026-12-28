@@ -107,6 +107,81 @@ class OfflineCommentJobStoreTest {
         assertEquals(200, row.getInt("replyLimit")); assertEquals(10, row.getInt("threadLimit")); assertEquals(7, row.getInt("epoch"))
     }
 
+    private fun comment(id: String, parent: String = "") =
+        OfflineCommentData.Row(id, "a", "h", "u", "text", null, "", if (parent.isBlank()) 0 else 1, 0L, parentId = parent)
+
+    @Test fun overlappingRepliesStopOnlyTheStalledThreadAndSurviveAReopen() {
+        val store = OfflineCommentJobStore(prefs())
+        val limits = OfflineCommentBudget.Quotas(2, 10, 5)
+        val job = row()
+        OfflineCommentJobStore.repairSource(job, 2, true, limits)
+        val rows = listOf(comment("a"), comment("b"))
+        job.getJSONArray("roots").put(JSONObject().put("id", "a").put("cursor", 0L))
+        for (next in listOf(1L, 2L)) {
+            OfflineCommentDownloadProgress.advanceReply(job, next, rows, rows, limits)
+            assertEquals(next, job.getJSONArray("roots").getJSONObject(0).getLong("cursor"))
+            assertFalse(job.optBoolean("sourceIncomplete"))
+        }
+        job.getJSONArray("roots").put(JSONObject().put("id", "b").put("cursor", 4L))
+        OfflineCommentDownloadProgress.advanceReply(job, 3L, rows, rows + comment("child", "b"), limits)
+        assertTrue(store.put("threads", job))
+        val reopened = OfflineCommentJobStore(prefs()).get("threads")!!
+        assertEquals(1, reopened.getJSONArray("roots").length())
+        assertEquals("b", reopened.getJSONArray("roots").getJSONObject(0).getString("id"))
+        assertTrue(reopened.getBoolean("sourceIncomplete"))
+        assertEquals(setOf("a", "b"), OfflineCommentDownloadProgress.knownReplies(reopened))
+        OfflineCommentDownloadProgress.advanceReply(reopened, null, rows, rows, limits)
+        assertEquals(setOf("a"), OfflineCommentDownloadProgress.knownReplies(reopened))
+        assertTrue(OfflineCommentJobStore.repairSource(reopened, 2, true, limits.copy(perThread = 6)))
+        assertTrue(OfflineCommentDownloadProgress.knownReplies(reopened).isEmpty())
+        assertFalse(reopened.getBoolean("sourceIncomplete"))
+    }
+
+    @Test fun newReplyResetsTheCounterAndQuotaDoesNotCountAsAStall() {
+        val job = row().put("nextReply", true)
+        val limits = OfflineCommentBudget.Quotas(2, 10, 2)
+        val rows = listOf(comment("a"), comment("b"))
+        job.getJSONArray("roots").put(JSONObject().put("id", "a").put("noGrowth", 2))
+            .put(JSONObject().put("id", "b").put("cursor", 8L))
+        val grew = rows + comment("first", "a")
+        OfflineCommentDownloadProgress.advanceReply(job, 4L, rows, grew, limits)
+        val queue = job.getJSONArray("roots")
+        assertEquals("b", queue.getJSONObject(0).getString("id"))
+        assertEquals(0, queue.getJSONObject(1).getInt("noGrowth"))
+        assertFalse(job.getBoolean("nextReply"))
+        OfflineCommentDownloadProgress.advanceReply(job, null, grew, grew, limits)
+        OfflineCommentDownloadProgress.advanceReply(job, 5L, grew, grew + comment("second", "a"), limits)
+        assertTrue(OfflineCommentDownloadProgress.knownReplies(job).isEmpty())
+        assertFalse(job.optBoolean("sourceIncomplete"))
+    }
+
+    @Test fun reopenedJobRejectsOldReplyQueueAndSourceCompletion() {
+        val store = OfflineCommentJobStore(prefs())
+        val old = row()
+        store.put("reopened", old)
+        store.change("reopened", 0L) { OfflineCommentJobStore.repairSource(it, 100, true) }
+        assertFalse(store.changeSource("reopened", old) { it.put("cursor", 33L) })
+        assertFalse(store.finishSource("reopened", old, covered = true, quota = false))
+        val current = store.get("reopened")!!
+        assertEquals(0L, current.getLong("cursor"))
+        assertFalse(current.getBoolean("sourceReady"))
+    }
+
+    @Test fun sourceFinishingLastResolvesPendingAndPreservesAnyStall() {
+        val store = OfflineCommentJobStore(prefs())
+        fun checkState(covered: Boolean, quota: Boolean, stall: Boolean, expected: String) {
+            val job = row().put("sourceIncomplete", stall).put("mediaReady", true)
+            store.put("last", job)
+            assertTrue(store.finishTranslation("last", 0L, 1L))
+            assertTrue(store.finishSource("last", job, covered, quota))
+            assertEquals(expected, store.get("last")!!.getString("state"))
+        }
+        checkState(covered = true, quota = false, stall = false, expected = "complete")
+        checkState(covered = false, quota = true, stall = false, expected = "complete")
+        checkState(covered = false, quota = false, stall = false, expected = "partial")
+        checkState(covered = true, quota = true, stall = true, expected = "partial")
+    }
+
     @Test fun fullyTranslatedPartialServerCoverageNeverBecomesACompleteArchive() {
         val prefs = org.robolectric.RuntimeEnvironment.getApplication().getSharedPreferences("partial-source", android.content.Context.MODE_PRIVATE)
         val store = OfflineCommentJobStore(prefs)

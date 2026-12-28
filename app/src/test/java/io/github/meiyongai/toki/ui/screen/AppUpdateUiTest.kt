@@ -70,13 +70,13 @@ class AppUpdateUiTest {
         compose.runOnUiThread { view.disposeComposition() }
         controller.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
-    private fun scene(source: ReleaseSource, store: Store = Store(), language: AppLanguage = AppLanguage.ENGLISH, onOpen: (String) -> Unit = {}) {
+    private fun scene(source: ReleaseSource, store: Store = Store(), language: AppLanguage = AppLanguage.ENGLISH, access: ShellAccess = ShellAccess.HIDDEN, onOpen: (String) -> Unit = {}) {
         val engine = UpdateEngine(ReleaseVersion(2, 1, 23), store, source, { 1_000_000 })
         view.setContent {
             val context = LocaleHelper.wrapContext(controller.get(), language, controller.get().resources.configuration)
             CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration) {
                 MaterialTheme { Surface { Column(Modifier.width(360.dp).padding(16.dp)) {
-                    RootOnlyReleaseNotice()
+                    PermissionNotice(access, false) {}
                     AppUpdateSection(onOpenUrl = onOpen, engine = engine)
                 } } }
             }
@@ -112,21 +112,43 @@ class AppUpdateUiTest {
         compose.waitForIdle(); assertEquals(1, calls.get())
         compose.onAllNodesWithText("New version 2.1.24").assertCountEquals(0)
     }
-    @Test fun rootOnlyWarningAndCurrentFeatureFixNotesAreVisibleInChinese() {
-        val calls = AtomicInteger(); val chinese = AppLanguage.entries.first { it.languageTag == "zh-Hans" }
-        scene(ReleaseSource { calls.incrementAndGet(); null }, language = chinese); awaitIdle(calls)
-        compose.onNodeWithText("本版本需要 Root").assertIsDisplayed()
-        compose.onNodeWithTag("root-only-release-notice").assertIsDisplayed()
+    @Test fun noPermissionEnvironmentHidesAllPermissionTextEvenInReleaseNotes() {
+        val calls = AtomicInteger()
+        scene(ReleaseSource { calls.incrementAndGet(); null })
+        awaitIdle(calls)
+        compose.onNodeWithTag("permission-notice").assertDoesNotExist()
+        compose.onNodeWithTag("current-release-notes").performClick()
+        for (name in listOf("Root", "ADB", "Shizuku")) {
+            compose.onAllNodesWithText(name, substring = true).assertCountEquals(0)
+        }
+    }
+    @Test fun directModeDoesNotAdvertiseTheBridge() {
+        val calls = AtomicInteger()
+        scene(ReleaseSource { calls.incrementAndGet(); null }, access = ShellAccess.SU_GRANTED)
+        awaitIdle(calls)
+        compose.onNodeWithTag("permission-notice").assertIsDisplayed()
+        compose.onNodeWithText("Root access granted").assertIsDisplayed()
+        compose.onAllNodesWithText("Shizuku", substring = true).assertCountEquals(0)
+    }
+    @Test fun bridgeAndCurrentFeatureFixNotesAreVisibleInChinese() {
+        val calls = AtomicInteger(); val chinese = AppLanguage.SIMPLIFIED_CHINESE
+        scene(ReleaseSource { calls.incrementAndGet(); null }, language = chinese, access = ShellAccess.ADB)
+        awaitIdle(calls)
+        compose.onAllNodesWithText("模块功能需要 Root").assertCountEquals(0)
+        compose.onNodeWithText("启动 TikTok 无需授权", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Shizuku（ADB）", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("不能证明模块已注入", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("permission-notice").assertIsDisplayed()
         val output = File("build/reports/app-updates").apply { check(isDirectory || mkdirs()) }
         val bitmap = compose.runOnIdle {
             val decor = controller.get().window.decorView
             Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888).also { decor.draw(Canvas(it)) }
         }
-        File(output, "root-only-update-panel-zh.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        File(output, "adb-update-panel-zh.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         compose.onNodeWithTag("current-release-notes").performClick()
         compose.onNodeWithText("新增功能与 Bug 修复").assertIsDisplayed()
         val context = LocaleHelper.wrapContext(controller.get(), chinese, controller.get().resources.configuration)
-        compose.onNodeWithText(context.getString(R.string.app_update_current_body)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.toki_current_changes)).assertIsDisplayed()
     }
     @Test fun automaticFailureIsSilentAndManualFailureIsInlineNotAPopup() {
         val calls = AtomicInteger(); scene(ReleaseSource { calls.incrementAndGet(); error("offline") }); awaitIdle(calls)

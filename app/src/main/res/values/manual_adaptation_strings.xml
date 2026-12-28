@@ -13,9 +13,9 @@
     <string name="manual_adaptation_confirm">Request adaptation again</string>
     <string name="manual_adaptation_app_info">App info</string>
     <string name="manual_adaptation_open">Open selected host</string>
-    <string name="manual_adaptation_saved">Request saved for %1$s. In system App info, Force stop this host (do not clear its data), then open it again. Returning Home or swiping away Recents may not reload the module.</string>
+    <string name="manual_adaptation_saved">Request saved for %1$s. Open TikTok, then return to Toki to see progress. If a full restart is needed, use Force stop in App info and reopen TikTok. Keep all app data.</string>
     <string name="manual_adaptation_save_error">Request delivery was not confirmed. With LSPosed, check configuration sync. For an injected build, use Select host adaptation manually inside TikTok’s Toki settings; saving only in the standalone app cannot reach an injector without a configuration service.</string>
     <string name="manual_adaptation_open_error">Could not open this screen. Use the system app list instead.</string>
-    <string name="manual_adaptation_scope_note">Saving is not scan completion. The next full host startup bypasses old and bundled mappings and checks all known core and extension rules. Unmatched items remain visibly unsupported.</string>
+    <string name="manual_adaptation_scope_note">TikTok must load Toki to perform the scan. When you submit from the standalone Toki app and TikTok does not respond, Toki checks the APK independently. You can follow that check on the home screen.</string>
     <string name="manual_adaptation_registration_note">A rescan does not automatically fix changed native class or method contracts. Export a new module log if features still fail.</string>
 </resources>

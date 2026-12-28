@@ -41,16 +41,34 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Always visible for this release, even if a rootless manager has delivered a companion Binder. */
+internal fun ShellAccess.statusLabel(pending: Boolean): Int = if (pending) R.string.host_permission_wait else when (this) {
+    ShellAccess.HIDDEN, ShellAccess.CHECKING -> R.string.host_control_checking
+    ShellAccess.MISSING -> R.string.host_control_missing
+    ShellAccess.OFFLINE -> R.string.host_control_offline
+    ShellAccess.UNSUPPORTED -> R.string.host_control_unsupported
+    ShellAccess.REQUESTABLE -> R.string.host_control_requestable
+    ShellAccess.DENIED -> R.string.host_control_denied
+    ShellAccess.ADB -> R.string.host_control_adb
+    ShellAccess.ROOT -> R.string.host_control_root
+    ShellAccess.SU_REQUESTABLE -> R.string.host_su_requestable
+    ShellAccess.SU_DENIED -> R.string.host_su_denied
+    ShellAccess.SU_GRANTED -> R.string.host_su_granted
+}
+
 @Composable
-internal fun RootOnlyReleaseNotice() {
+internal fun PermissionNotice(access: ShellAccess, requesting: Boolean, onControl: () -> Unit) {
+    if (!access.visible) return
     val strings = LocalContext.current.resources
-    Surface(color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().testTag("root-only-release-notice")) {
-        Column(Modifier.padding(16.dp)) {
-            Text(strings.getString(R.string.release_root_only_title), style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(6.dp))
-            Text(strings.getString(R.string.release_root_only_message), style = MaterialTheme.typography.bodyMedium)
+    val title = if (access.direct) R.string.host_su_title else R.string.host_adb_title
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onControl, color = if (access.authorized) colors.secondaryContainer else colors.primaryContainer,
+        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().testTag("permission-notice")) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(strings.getString(title), style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            Text(strings.getString(access.statusLabel(requesting)), style = MaterialTheme.typography.bodyMedium)
+            Text(strings.getString(R.string.host_permission_scope), style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp))
         }
     }
 }
@@ -117,7 +135,7 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
     }
     if (currentNotes) {
         ReleaseNotesDialog("${BuildConfig.VERSION_NAME} · ${strings.getString(R.string.app_update_current_notes)}",
-            strings.getString(R.string.app_update_current_body), onDismiss = { currentNotes = false })
+            strings.getString(R.string.toki_current_changes), onDismiss = { currentNotes = false })
     }
 }
 

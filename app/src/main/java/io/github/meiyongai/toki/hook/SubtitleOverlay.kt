@@ -28,13 +28,43 @@ internal class SubtitleOverlay(private val source: View,
 ) : AutoCloseable,
     View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     companion object {
-        private val sources = WeakHashMap<View, Unit>()
+        private val sources = WeakHashMap<View, Int>()
         private val nativeBindings = WeakHashMap<SubtitleOverlay, Unit>()
         private val timelineBindings = WeakHashMap<SubtitleOverlay, Unit>()
         var sourceRevision = 0L
             private set
         fun isSource(view: View): Boolean = view in sources
+        private var reverseLayer: SubtitleOverlay? = null
+        private var reverseVideo = ""
+
+        /** Reverse is driven by decoded frame timestamps, never by forward-play progress. */
+        fun reverseFrame(view: View, id: String, position: Long) {
+            if (reverseVideo != id) {
+                endReverse(reverseVideo)
+                reverseVideo = id
+            }
+            val bindings = (nativeBindings.keys + timelineBindings.keys).filter {
+                it !== reverseLayer && it.videoId == id && it.source.rootView === view.rootView
+            }
+            val original = bindings.firstOrNull { it.translator?.timelineReady(id) == true } ?: run {
+                reverseLayer?.close()
+                reverseLayer = null
+                return
+            }
+            val cue = original.translator?.cueRangeAt(id, position)?.text.orEmpty()
+            val binding = reverseLayer ?: SubtitleOverlay(view, original.translator, timelineSource = true,
+                singleOwner = true, configuration = original.configuration).also { reverseLayer = it }
+            if (cue != binding.caption || binding.videoId != id) binding.update(if (cue.isBlank()) "HIDDEN" else "EXPANDED", cue, id)
+            binding.onPreDraw()
+        }
+        fun endReverse(id: String) {
+            if (reverseVideo != id) return
+            reverseVideo = ""
+            reverseLayer?.close()
+            reverseLayer = null
+        }
     }
+    private var closed = false
     private var layer: FrameLayout? = null
     private var layerHost: ViewGroup? = null
     private var label: StyledSubtitleTextView? = null
@@ -70,7 +100,7 @@ internal class SubtitleOverlay(private val source: View,
     var frameRevision = 0L
         private set
     init {
-        sources[source] = Unit
+        sources[source] = (sources[source] ?: 0) + 1
         if (!timelineSource) nativeBindings[this] = Unit else timelineBindings[this] = Unit
         sourceRevision++
         source.addOnAttachStateChangeListener(this)
@@ -152,6 +182,11 @@ internal class SubtitleOverlay(private val source: View,
         if (settings == null || !presentationEnabled(settings)) {
             resetTranslation()
             unmount()
+            return
+        }
+        if (reverseVideo.isNotEmpty() && reverseVideo == videoId && this !== reverseLayer) {
+            layer?.visibility = View.INVISIBLE
+            if (visiblePage() != null) suppressRenderers() else restoreSource()
             return
         }
         val nativeAppearance = settings.string("subtitle_render_mode", "native") == "native"
@@ -269,7 +304,7 @@ internal class SubtitleOverlay(private val source: View,
                 seenCacheRevision = cachedRevision
                 translated = translator?.cached(videoId, caption, selectedTrack)
             }
-            if (!requested && translated == null) {
+            if (this !== reverseLayer && !requested && translated == null) {
                 requested = true
                 val token = generation
                 val track = selectedTrack
@@ -508,9 +543,14 @@ internal class SubtitleOverlay(private val source: View,
         label = null
     }
     override fun close() {
+        if (closed) return
+        closed = true
         nativeBindings.remove(this)
         timelineBindings.remove(this)
-        if (sources.remove(source) != null) sourceRevision++
+        sources[source]?.let { count ->
+            if (count > 1) sources[source] = count - 1 else sources.remove(source)
+            sourceRevision++
+        }
         source.removeOnAttachStateChangeListener(this)
         onViewDetachedFromWindow(source)
         caption = ""

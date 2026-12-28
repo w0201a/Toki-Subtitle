@@ -34,12 +34,15 @@ class TikTokVersionHelperTest {
         assertEquals(listOf("47.6.3", "47.5.3"), hosts.map { it.versionName })
         assertEquals(listOf(476030L, 475030L), hosts.map { it.versionCode })
         assertEquals(hosts[0], TikTokVersionHelper.getInstalledTikTokStatus(context))
+        assertEquals(hosts[1], TikTokVersionHelper.getInstalledTikTokStatus(context, hosts[1].packageName))
+        assertEquals(hosts[0], TikTokVersionHelper.getInstalledTikTokStatus(context, "unrelated"))
     }
     @Test fun trillAloneRemainsSelectableWithoutPretendingGlobalIsInstalled() {
         install("com.ss.android.ugc.trill", "47.6.3", 476030L)
         val hosts = TikTokVersionHelper.getInstalledTikTokStatuses(context)
         assertFalse(hosts[0].isInstalled); assertTrue(hosts[1].isInstalled)
         assertEquals(hosts[1], TikTokVersionHelper.getInstalledTikTokStatus(context))
+        assertEquals(hosts[1], TikTokVersionHelper.getInstalledTikTokStatus(context, hosts[0].packageName))
     }
     @Test fun unrelatedPackagesAreNeverListed() {
         install("example.unrelated", "47.6.3", 1L)

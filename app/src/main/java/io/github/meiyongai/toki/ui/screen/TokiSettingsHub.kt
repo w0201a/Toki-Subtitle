@@ -15,7 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.Color
+import io.github.meiyongai.toki.subtitle.ui.component.FluentDestination
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -49,57 +49,86 @@ private fun SettingsCategory.icon(): ImageVector = when (this) {
 @Composable
 fun TokiSettingsHub(scrollState: ScrollState = rememberScrollState(), onDiagnostics: (() -> Unit)? = null) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
     val category = selected?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
     BackHandler(enabled = category != null) { selected = null }
-    if (category == null) {
-        Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(0.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.primary) {
-                    Box(Modifier.size(42.dp), contentAlignment = Alignment.Center) {
-                        Text("t", style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.onPrimary)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val wide = maxWidth >= 660.dp
+        val context = LocalContext.current
+        val matches = SettingsCategory.entries.filter {
+            val term = query.trim()
+            context.getString(it.title).contains(term, ignoreCase = true) ||
+                context.getString(it.hint).contains(term, ignoreCase = true) ||
+                (it == SettingsCategory.PLAYBACK && (context.getString(R.string.edge_hold_title).contains(term, true) ||
+                    context.getString(R.string.edge_hold_hint).contains(term, true))) ||
+                (it == SettingsCategory.CLEANUP && (
+                    context.getString(R.string.layout_opacity).contains(term, ignoreCase = true) ||
+                    io.github.meiyongai.toki.subtitle.model.LayoutElement.entries.any { element ->
+                        context.getString(element.title).contains(term, ignoreCase = true)
+                    }))
+        }
+        Row(Modifier.fillMaxSize()) {
+            if (category == null || wide) {
+                val sidebar = wide && category != null
+                val pane = if (sidebar) Modifier.width(244.dp) else Modifier.weight(1f)
+                Column(pane.fillMaxHeight().verticalScroll(scrollState).padding(horizontal = if (sidebar) 8.dp else 16.dp)
+                    .padding(top = 12.dp, bottom = 20.dp)) {
+                    Text(stringResource(R.string.toki_settings_title), style = if (sidebar)
+                        MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall)
+                    if (!sidebar) Text(stringResource(R.string.toki_settings_intro),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp))
+                    OutlinedTextField(value = query, onValueChange = { query = it.take(100) }, singleLine = true,
+                        leadingIcon = { Icon(Icons.Outlined.Search, null, Modifier.size(20.dp)) },
+                        placeholder = { Text(stringResource(R.string.toki_settings_filter), style = MaterialTheme.typography.bodyMedium) },
+                        trailingIcon = if (query.isEmpty()) null else ({
+                            IconButton(onClick = { query = "" }) {
+                                Icon(Icons.Outlined.Close, stringResource(R.string.toki_clear_filter))
+                            }
+                        }), shape = MaterialTheme.shapes.medium, textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                            focusedContainerColor = MaterialTheme.colorScheme.surface,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("category-search"))
+                    if (matches.isEmpty()) Text(stringResource(R.string.toki_filter_empty),
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 14.dp))
+                    if (sidebar) {
+                        for (item in matches) FluentDestination(stringResource(item.title), item.icon(), item == category,
+                            false, Modifier.testTag("settings-category-" + item.name)) { selected = item.name }
+                    } else {
+                        val columns = if (wide) 2 else 1
+                        for (line in matches.chunked(columns)) Row(Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            for (item in line) PreferenceItem(title = stringResource(item.title), summary = stringResource(item.hint),
+                                shape = getGroupedShape(0, 1), icon = item.icon(),
+                                modifier = Modifier.weight(1f).testTag("settings-category-" + item.name),
+                                onClick = { selected = item.name })
+                            if (line.size < columns) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                    Text("Toki Subtitle · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 2.dp, top = 18.dp))
+                }
+            }
+            if (category != null) {
+                Column(Modifier.weight(1f).fillMaxHeight().testTag("settings-detail")) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { selected = null }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.nav_back))
+                        }
+                        Text(stringResource(category.title), style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
+                    }
+                    if (category == SettingsCategory.TOOLS && onDiagnostics != null) {
+                        TextButton(onClick = onDiagnostics, modifier = Modifier.padding(horizontal = 16.dp)) {
+                            Text(stringResource(R.string.toki_tools_open))
+                        }
+                    }
+                    key(category) {
+                        Box(Modifier.weight(1f)) { DashboardScreen(category = category) }
                     }
                 }
-                Column { Text(stringResource(R.string.toki_settings_title), style = MaterialTheme.typography.headlineSmall) }
-            }
-            Text(stringResource(R.string.toki_settings_intro), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 22.dp))
-            Text(stringResource(R.string.toki_ui_section_common), style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, bottom = 10.dp))
-            SettingsCategory.entries.forEachIndexed { index, item ->
-                PreferenceItem(title = stringResource(item.title), summary = stringResource(item.hint),
-                    shape = getGroupedShape(index, SettingsCategory.entries.size), icon = item.icon(),
-                    iconTint = when(item) {
-                        SettingsCategory.CLEANUP -> MaterialTheme.colorScheme.secondary
-                        SettingsCategory.PLAYBACK, SettingsCategory.TOOLS -> Color(0xFF967CC0)
-                        SettingsCategory.DOWNLOADS -> Color(0xFF5491D1)
-                        SettingsCategory.REGION -> Color(0xFFC4943E)
-                        else -> MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier.testTag("settings-category-" + item.name),
-                    onClick = { selected = item.name })
-                if (index != SettingsCategory.entries.lastIndex) Spacer(Modifier.height(1.dp))
-            }
-            Text("Toki Subtitle · ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 24.dp))
-        }
-    } else {
-        Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { selected = null }) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.nav_back))
-                }
-                Text(stringResource(category.title), style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp))
-            }
-            if (category == SettingsCategory.TOOLS && onDiagnostics != null) {
-                TextButton(onClick = onDiagnostics, modifier = Modifier.padding(horizontal = 16.dp)) {
-                    Text(stringResource(R.string.toki_tools_open))
-                }
-            }
-            key(category) {
-                Box(Modifier.weight(1f)) { DashboardScreen(category = category) }
             }
         }
     }

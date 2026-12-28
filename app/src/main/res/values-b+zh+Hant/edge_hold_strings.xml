@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="edge_hold_title">兩側長按變速與倒放</string>
+    <string name="edge_hold_hint">長按影片左側或右側以 2× 播放。上下滑切換 1.5×、2×、3×。長按生效後 0.4 秒內首次橫滑進入倒放，調速後或稍等再橫滑可鎖定或解鎖。未鎖定時放開即可結束。</string>
+    <string name="edge_hold_reverse_hint">倒放需要完整的本機影片和相容的播放控制，倒放期間靜音。鎖定後再次長按邊緣並橫滑即可解鎖。啟用時暫停使用原本的下滑鎖定手勢。</string>
+    <string name="edge_hold_unavailable">目前的影片無法倒放</string>
+    <string name="edge_hold_no_rate">目前的影片無法換檔</string>
+    <string name="edge_hold_preparing">準備倒放…</string>
+    <string name="edge_hold_locked">已鎖定</string>
+    <string name="edge_hold_reverse">倒放</string>
+</resources>

@@ -31,4 +31,15 @@ internal object ManualHostAdaptation {
     fun token(raw: String?, target: String, previousToken: String): String = requests(raw)[target] ?: previousToken
     fun pending(raw: String?, target: String, previousToken: String): Boolean =
         requested(raw, target) && token(raw, target, previousToken) != previousToken
+
+    /** Correlate a single host's scan without publishing the settings value or another host's request. */
+    fun requestId(raw: String?, target: String): String? =
+        requests(raw)[target]?.let { receiptId(target, it) }
+
+    fun receiptId(target: String, request: String): String {
+        require(target in packages && nonce.matches(request))
+        val bytes = java.security.MessageDigest.getInstance("SHA-256")
+            .digest("$target:$request".toByteArray(Charsets.UTF_8))
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
 }

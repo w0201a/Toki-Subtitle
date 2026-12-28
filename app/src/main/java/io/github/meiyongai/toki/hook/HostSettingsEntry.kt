@@ -182,8 +182,6 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
             if (entry?.parent == null) {
                 val density = root.resources.displayMetrics.density
                 fun dp(value: Int) = (value * density + 0.5f).toInt()
-                val dark = activity.resources.configuration.uiMode and
-                    android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
                 val button = android.widget.Button(resources.createActivityContext(activity)).apply {
                     text = context.getString(R.string.host_settings_title)
                     contentDescription = text
@@ -191,15 +189,15 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
                     isAllCaps = false
                     minHeight = dp(48)
                     minimumWidth = dp(100)
-                    setTextColor(if (dark) 0xFFF5F5F5.toInt() else 0xFF161823.toInt())
+                    setTextColor(context.getColor(R.color.toki_ui_on_accent))
                     val shape = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(24).toFloat()
-                        setColor(if (dark) 0xFF303440.toInt() else 0xFFF1F1F2.toInt())
+                        cornerRadius = dp(6).toFloat()
+                        setColor(context.getColor(R.color.toki_ui_accent))
                     }
                     background = android.graphics.drawable.RippleDrawable(
                         android.content.res.ColorStateList.valueOf(0x22696969), shape, null)
                     setPadding(dp(20), dp(8), dp(20), dp(8))
-                    elevation = dp(6).toFloat()
+                    elevation = dp(3).toFloat()
                     setOnClickListener { open(activity) }
                 }
                 entry = button

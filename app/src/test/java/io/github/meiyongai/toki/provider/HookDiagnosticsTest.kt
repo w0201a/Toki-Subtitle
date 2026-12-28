@@ -18,6 +18,26 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class HookDiagnosticsTest {
+    @Test fun foregroundStatusDoesNotBuildOrSendTheFullLog() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(HookDiagnostics.PERMISSION)
+        var snapshots = 0
+        val receiver = HookDiagnostics.register(app, runtime = {
+            Bundle().apply { putInt("runtimeProtocol", 1) }
+        }) { snapshots++; Bundle() }
+        var reply: Bundle? = null
+        val completion = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { reply = getResultExtras(false) }
+        }
+        app.sendOrderedBroadcast(Intent(HookDiagnostics.ACTION).setPackage(app.packageName)
+            .putExtra("runtimeOnly", true).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY),
+            null, completion, null, 0, null, null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, snapshots)
+        assertEquals(1, reply?.getBundle(app.packageName)?.getInt("runtimeProtocol"))
+        app.unregisterReceiver(receiver)
+    }
+
     /** 注册必须携带签名权限，注册本身不能生成或发送报告。@return Unit。Callers: JUnit。 */
     @Test fun registrationIsPermissionProtectedAndDoesNotPublish() {
         val app = RuntimeEnvironment.getApplication()
