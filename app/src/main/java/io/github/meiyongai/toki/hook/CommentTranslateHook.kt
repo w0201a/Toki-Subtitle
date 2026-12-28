@@ -67,7 +67,7 @@ object CommentTranslateHook {
         val getItems = list.getMethod("getItems").apply { check(returnType == List::class.java) }
         val comment = loader.loadClass("com.ss.android.ugc.aweme.comment.model.Comment")
         val id = comment.getMethod("getCid")
-        val video = comment.getMethod("getAwemeId")
+        val videoId = comment.getMethod("getAwemeId")
         val text = comment.getMethod("getText")
         val original = comment.getMethod("getOriginalText")
         val translated = comment.getMethod("getTranslatedText")
@@ -81,63 +81,102 @@ object CommentTranslateHook {
         val cache = facade.getMethod("LJJLIIIJJIZ")
         val write = loader.loadClass("X.0FTv").getMethod("LIZIZ", comment, String::class.java, String::class.java, List::class.java)
         val reader = HostOfflineComments(loader)
-        data class Row(val model: java.lang.ref.WeakReference<Any>, val source: String, val account: String, val video: String, val id: String, val target: String)
-        fun enabled() = ConfigClient.isReady && ConfigClient.getBoolean(KEY_COMMENT_TRANSLATE_ENABLED) && TranslationNetworkPolicy.capture().permitsNetwork()
-        fun current(row: Row): Boolean = enabled() && reader.accountMatches(row.account) &&
-            row.target == CommentTranslationKey.normalizedTarget(target.invoke(service.get(null)) as String) &&
-            row.model.get()?.let { row.source == OfflineCommentData.original(original.invoke(it) as? String, text.invoke(it) as? String) } == true
-        val queue = CommentResponseTranslationQueue<Row>(NativeSubtitleTranslator.transport(loader),
-            { action, delay -> main.postDelayed(action, delay); Unit }, { main.removeCallbacks(it) }, { row, result ->
-                val value = row.model.get()
-                if (value != null && current(row)) {
-                    try {
-                        write.invoke(cache.invoke(service.get(null)), value, result, variant.invoke(value), extra.invoke(value))
-                        val savedRow = OfflineCommentData.Row(row.id, "", "", "", row.source, result, row.target, 0, 0)
-                        val snapshot = OfflineCommentData.Snapshot(row.account, row.video, System.currentTimeMillis(), listOf(savedRow), 1, false, false)
-                        CommentTranslationStore.save(app, snapshot, savedRow, row.target, result) { }
-                        HookRuntime.count("CommentResponseTranslation", "response comment translated")
-                    } catch (error: Exception) {
-                        HookRuntime.event("CommentResponseTranslation", "apply unavailable type=" + error.javaClass.simpleName)
-                    }
-                }
-            })
-        fun collect(values: List<*>) {
-            if (!enabled()) return
-            val account = reader.account(app)
-            val selectedTarget = CommentTranslationKey.normalizedTarget(target.invoke(service.get(null)) as String) ?: return
-            val pending = ArrayDeque<Pair<Any, Int>>()
-            values.filterNotNull().take(500).forEach { pending.add(it to 0) }
-            var count = 0
-            while (pending.isNotEmpty() && count++ < 2500) {
-                val (value, depth) = pending.removeFirst()
-                if (!comment.isInstance(value)) continue
-                if (depth < 3) (children.invoke(value) as? List<*>)?.filterNotNull()?.forEach { pending.add(it to depth + 1) }
-                val cid = id.invoke(value) as? String ?: continue
-                val aid = video.invoke(value) as? String ?: continue
-                if (cid.isBlank() || aid.isBlank()) continue
-                val source = OfflineCommentData.original(original.invoke(value) as? String, text.invoke(value) as? String)
-                if (source.isBlank() || source.length > ManualCommentTranslation.MAX_SOURCE_LENGTH) continue
-                val ready = (translated.invoke(value) as? String)?.isNotBlank() == true &&
-                    CommentTranslationKey.normalizedTarget(language.invoke(value) as? String ?: "") == selectedTarget
-                if (ready) continue
-                val row = Row(java.lang.ref.WeakReference(value), source, account, aid, cid, selectedTarget)
-                val key = CommentTranslationKey.key(account, aid, cid, source, selectedTarget)
-                if (!queue.offer(key, row, source) { current(row) }) HookRuntime.count("CommentResponseTranslation", "queue bounded; row retained original")
+        val owner = "CommentResponseTranslation"
+        val registration = HookRuntime.scope(owner)
+        // Scope cell-specific failures independently. Verified page collection remains usable
+        // even if an optional renderer or holder is missing.
+        var cells: CommentCellContract? = null
+        val host = object : CommentTranslationSession.Host {
+            override fun enabled(): Boolean? = when {
+                !registration.active -> false
+                !ConfigClient.isReady -> null
+                else -> ConfigClient.getBoolean(KEY_COMMENT_TRANSLATE_ENABLED) &&
+                    !ConfigClient.getBoolean(TranslationNetworkPolicy.KEY)
+            }
+
+            override fun scope(): CommentTranslationSession.Scope? {
+                if (!TranslationNetworkPolicy.capture().permitsNetwork()) return null
+                val selected = CommentTranslationKey.normalizedTarget(target.invoke(service.get(null)) as? String ?: "") ?: return null
+                return CommentTranslationSession.Scope(reader.translationAccount(app), selected, OfflinePlaybackContext.state.revision)
+            }
+
+            override fun model(cell: Any): Any? = cells?.model(cell)
+            override fun bodyReady(cell: Any) = cells?.bodyReady(cell) == true
+            override fun showing(cell: Any, text: String) = cells?.showing(cell, text) == true
+            override fun video(cell: Any): String? = cells?.video(cell)
+            override fun read(model: Any): CommentTranslationSession.Content? {
+                if (!comment.isInstance(model)) return null
+                return CommentTranslationSession.Content(id.invoke(model) as? String ?: return null,
+                    videoId.invoke(model) as? String ?: "",
+                    OfflineCommentData.original(original.invoke(model) as? String, text.invoke(model) as? String))
+            }
+
+            override fun existing(model: Any, target: String): String? {
+                val value = translated.invoke(model) as? String ?: return null
+                return value.takeIf { it.isNotBlank() && it.length <= 80000 &&
+                    CommentTranslationKey.normalizedTarget(language.invoke(model) as? String ?: "") == target }
+            }
+
+            override fun replies(model: Any) = if (comment.isInstance(model)) children.invoke(model) as? List<*> else null
+            override fun render(cell: Any, model: Any, previous: String?, text: String?): Boolean {
+                val rendered = cells?.render(cell, model, previous, text) == true
+                if (rendered) HookRuntime.count(owner, if (text == null) "original restored" else "bound comment rendered")
+                return rendered
+            }
+
+            override fun save(model: Any, row: CommentTranslationSession.Content, target: String, text: String) {
+                // 47.6.3 ignores writes to an occupied native cache slot. A segment
+                // preview must never claim that slot or enter the offline store.
+                if (row.source == text) return
+                write.invoke(cache.invoke(service.get(null)), model, text, variant.invoke(model), extra.invoke(model))
+                val saved = OfflineCommentData.Row(row.id, "", "", "", row.source, text, target, 0, 0)
+                val snapshot = OfflineCommentData.Snapshot(reader.account(app), row.video, System.currentTimeMillis(),
+                    listOf(saved), 1, false, false)
+                CommentTranslationStore.save(app, snapshot, saved, target, text) { }
+                HookRuntime.count(owner, "response comment translated")
+            }
+
+            override fun failed(error: Throwable) {
+                HookRuntime.count(owner, "comment update unavailable " + error.javaClass.simpleName)
             }
         }
-        module.trackHook("CommentResponseTranslation", getItems).intercept { chain ->
+        val session = CommentTranslationSession(host, NativeSubtitleTranslator.transport(loader),
+            { action, delay -> main.postDelayed(action, delay); Unit }, { main.removeCallbacks(it) })
+        fun onMain(action: () -> Unit) {
+            if (android.os.Looper.myLooper() == main.looper) action() else main.post { action() }
+        }
+        HookRuntime.onDispose(owner) { onMain { session.close() } }
+        HookRuntime.subscribe(owner) { onMain { session.configurationChanged() } }
+        module.trackHook(owner, getItems, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()
-            val rows = (result as? List<*>)?.toList()
-            if (rows != null) main.post { try { collect(rows) } catch (error: Exception) {
-                HookRuntime.event("CommentResponseTranslation", "response unavailable type=" + error.javaClass.simpleName)
-            } }
+            if (result is List<*> && result.isNotEmpty() && host.enabled() != false) {
+                try {
+                    val rows = result.take(CommentTranslationSession.MAX_PAGE)
+                    onMain { session.response(rows) }
+                } catch (error: RuntimeException) { host.failed(error) }
+            }
             result
         }
         module.deoptimize(getItems)
-        HookRuntime.subscribe("CommentResponseTranslation") { snapshot ->
-            if (snapshot == null || !snapshot.boolean(KEY_COMMENT_TRANSLATE_ENABLED) || snapshot.boolean(TranslationNetworkPolicy.KEY)) queue.cancel()
+        val bindingOwner = "CommentRowTranslation"
+        HookRuntime.dependent(owner, bindingOwner)
+        HookRuntime.install(bindingOwner) {
+            val contract = CommentCellContract(loader, comment)
+            HookRuntime.onDispose(bindingOwner) { onMain { cells = null } }
+            for (method in contract.bindings) {
+                module.trackHook(bindingOwner, method, requiresConfiguration = false).intercept { chain ->
+                    val result = chain.proceed()
+                    chain.thisObject?.let { cell -> onMain { session.bind(cell) } }
+                    result
+                }
+                module.deoptimize(method)
+            }
+            module.trackHook(bindingOwner, contract.unbind, requiresConfiguration = false).intercept { chain ->
+                chain.thisObject?.let { cell -> onMain { session.unbind(cell) } }
+                chain.proceed()
+            }
+            module.deoptimize(contract.unbind)
+            cells = contract
         }
-        HookRuntime.onDispose("CommentResponseTranslation") { queue.close() }
     }
-
 }

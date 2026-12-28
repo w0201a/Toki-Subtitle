@@ -58,6 +58,9 @@ internal class SubtitleOverlay(private val source: View,
     private var retryAt = 0L
     private var lastDiagnostic = ""
     private val hidden = WeakHashMap<View, Float>()
+    private var missingConfigurationSince: Long? = null
+    private var pendingText = java.lang.ref.WeakReference<TextView>(null)
+    private var pendingBaseline: String? = null
     private val sourceRect = Rect()
     private val sourceLocation = IntArray(2)
     private val overlayLocation = IntArray(2)
@@ -75,6 +78,15 @@ internal class SubtitleOverlay(private val source: View,
     }
 
     fun update(displayState: String, text: String, video: String = "") {
+        if (video != videoId) restoreSource()
+        pendingText.clear()
+        pendingBaseline = null
+        if (!timelineSource && displayState == "EXPANDED" && text.isBlank()) {
+            rendererText(source, text)?.let {
+                pendingText = java.lang.ref.WeakReference(it)
+                pendingBaseline = it.text.toString()
+            }
+        }
         frameRevision++
         frameUpdatedAt = android.os.SystemClock.uptimeMillis()
         val playback = translator?.playbackRevision ?: 0L
@@ -124,6 +136,18 @@ internal class SubtitleOverlay(private val source: View,
     // SUB-POSITION：直接在页面顶层布局，字幕父容器的宽高和裁剪不参与位置计算。
     private fun render() {
         val settings = configuration()
+        if (settings == null && hidden.isNotEmpty() && visiblePage() != null) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val since = missingConfigurationSince ?: now.also { missingConfigurationSince = it }
+            if (now - since < 100L) {
+                // Do not keep an old sentence or start translation while a new snapshot is pending.
+                layer?.visibility = View.INVISIBLE
+                resetTranslation()
+                suppressRenderers()
+                source.postInvalidateOnAnimation()
+                return
+            }
+        } else missingConfigurationSince = null
         if (settings != null && draggedPosition != null && settings.revision != savedRevision) draggedPosition = null
         if (settings == null || !presentationEnabled(settings)) {
             resetTranslation()
@@ -136,6 +160,12 @@ internal class SubtitleOverlay(private val source: View,
         val nativeMode = nativeAppearance && !bilingual
         val styled = settings.boolean("subtitle_style_enabled") && !nativeAppearance
         if (!styled) draggedPosition = null
+        if (styled && !timelineSource && state == "EXPANDED" && caption.isBlank()) {
+            val child = pendingText.get()?.takeIf { it.isAttachedToWindow } ?: rendererText(source, "")
+            val posted = child?.text?.toString()
+            if (!posted.isNullOrBlank() && posted != pendingBaseline) update("EXPANDED", posted, videoId)
+            else if (posted != null) pendingBaseline = posted
+        }
         // A stale native renderer cannot keep a verified progressing timeline behind its old label.
         if (!singleOwner && !timelineSource && translator?.hasNativeFrame(videoId) == false && framePlaybackRevision == translator.playbackRevision && timelineBindings.keys.any { binding ->
                 binding.videoId == videoId && binding.framePlaybackRevision == framePlaybackRevision &&
@@ -176,12 +206,8 @@ internal class SubtitleOverlay(private val source: View,
         if (!frameVisible() || caption.isBlank() || !sourceVisible) {
             resetTranslation()
             layer?.visibility = View.INVISIBLE
-            if (singleOwner && authoritativeGap() && sourceVisible) {
-                // An authoritative timeline gap owns an empty replacement frame, not stale native text.
-                nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }.forEach { view ->
-                    hidden.getOrPut(view) { view.alpha }; view.alpha = 0f
-                }
-            } else restoreSource()
+            if (SubtitleFrameGuard.keepDuringGap(sourceVisible, authoritativeGap(), styled, hidden.isNotEmpty(),
+                    singleOwner, timelineSource, state)) suppressRenderers() else restoreSource()
             diagnostic("state=$state chars=${caption.length} source=$sourceVisible overlay=false mode=${if (nativeMode) "native" else "custom"}")
             return
         }
@@ -316,18 +342,10 @@ internal class SubtitleOverlay(private val source: View,
         text.layout(position.first, position.second, position.first + text.measuredWidth, position.second + text.measuredHeight)
         // 保留原视图测量和宿主状态；仅当独立层已可显示时隐藏重复绘制，关闭/离开即恢复。
         // 隐藏整个原字幕渲染容器，包含原背景；isShown 与布局保持不变。
-        if (!timelineSource) {
-            hidden.getOrPut(source) { source.alpha }
-            if (source.alpha != 0f) source.alpha = 0f
-        }
+        suppressRenderers()
         if (!singleOwner && timelineSource && translator?.hasNativeFrame(videoId) == false) {
             nativeBindings.keys.filter { it.videoId == videoId && it.framePlaybackRevision == framePlaybackRevision &&
                 it.visiblePage() != null }.forEach { it.yieldToTimeline() }
-        }
-        if (singleOwner) {
-            val eligible = nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }
-            hidden.keys.toList().filter { it !in eligible }.forEach { view -> hidden.remove(view)?.let { view.alpha = it } }
-            eligible.forEach { view -> hidden.getOrPut(view) { view.alpha }; view.alpha = 0f }
         }
         diagnostic("state=$state chars=${caption.length} source=true overlay=true sizePx=${text.textSize}" +
             " bounds=${position.first},${position.second},${text.measuredWidth},${text.measuredHeight} page=${overlay.width}x${overlay.height}")
@@ -459,13 +477,28 @@ internal class SubtitleOverlay(private val source: View,
     private fun yieldToTimeline() {
         layer?.visibility = View.INVISIBLE
         // Only the verified caption renderer source, never the video/player container.
-        hidden.getOrPut(source) { source.alpha }
-        if (source.alpha != 0f) source.alpha = 0f
+        suppressRenderers()
         diagnostic("stale native frame yielded to the current local timeline")
     }
+    private fun suppressRenderers() {
+        val eligible = when {
+            singleOwner -> nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }
+            !timelineSource -> listOf(source)
+            else -> emptyList()
+        }.filterNot { it is android.view.SurfaceView || it is android.view.TextureView || it === it.rootView }
+        hidden.keys.toList().filter { it !in eligible }.forEach(::restoreRenderer)
+        eligible.forEach { view ->
+            hidden[view] = SubtitleFrameGuard.nativeAlpha(hidden[view], view.alpha)
+            if (view.alpha != 0f) view.alpha = 0f
+        }
+    }
+    private fun restoreRenderer(view: View) {
+        val original = hidden.remove(view) ?: return
+        if (view.alpha == 0f) view.alpha = original
+    }
     private fun restoreSource() {
-        hidden.forEach { (view, alpha) -> view.alpha = alpha }
-        hidden.clear()
+        hidden.keys.toList().forEach(::restoreRenderer)
+        missingConfigurationSince = null
     }
     private fun unmount() {
         restoreSource()

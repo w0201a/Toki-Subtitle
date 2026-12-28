@@ -562,7 +562,15 @@ class SubtitleOverlayTest {
         binding.update("EXPANDED", "")
         binding.onPreDraw()
         assertEquals(View.INVISIBLE, overlay()?.visibility)
-        assertEquals(1f, source.alpha)
+        assertEquals("A pending renderer still contains the old native text", 0f, source.alpha)
+        original.text = "posted cue"
+        binding.onPreDraw()
+        assertEquals("posted cue", (checkNotNull(overlay()).getChildAt(0) as TextView).text.toString())
+        binding.update("HIDDEN", "")
+        original.text = "stale hidden text"
+        binding.onPreDraw()
+        assertEquals(View.INVISIBLE, overlay()?.visibility)
+        assertEquals(0f, source.alpha)
         assertEquals(2, page.childCount)
         assertSame(video, page.getChildAt(0))
         binding.close()

@@ -119,6 +119,10 @@ class SubtitleSessionPresenterTest {
         val label=layer.getChildAt(0) as TextView
         // Native VM first clears the frame, then posts the TextView update without another hook call.
         text.text="";presenter.native(renderer,"v","EXPANDED","");assertEquals(View.INVISIBLE,layer.visibility)
+        assertEquals(0f,renderer.alpha)
+        renderer.alpha=.6f
+        page.viewTreeObserver.dispatchOnPreDraw()
+        assertEquals(0f,renderer.alpha)
         text.text="posted next cue";page.viewTreeObserver.dispatchOnPreDraw()
         assertEquals("Clearing an EXPANDED frame must not detach asynchronous cue observation",View.VISIBLE,layer.visibility)
         assertEquals("posted next cue",label.text.toString())
@@ -127,6 +131,10 @@ class SubtitleSessionPresenterTest {
         text.text="";presenter.native(renderer,"v","HIDDEN","")
         text.text="late old hidden text";page.viewTreeObserver.dispatchOnPreDraw()
         assertEquals("An explicitly hidden owner must not resurrect on a late write",View.INVISIBLE,layer.visibility)
+        assertEquals(0f,renderer.alpha)
+        presenter.native(renderer,"other","EXPANDED","different video")
+        assertEquals(.6f,renderer.alpha)
+        assertEquals(1f,video.alpha)
         presenter.close();owner.pause().stop().destroy()
     }
 
