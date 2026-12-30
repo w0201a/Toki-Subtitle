@@ -1,6 +1,18 @@
 # Source and artifact status
 
-## 2026-11-08 当前交付：2.1.23 /143 正式发行构建
+## 2.1.66 (186) · 2026-12-30
+
+[Release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [Tagged source](https://github.com/w0201a/Toki-Subtitle/tree/v2.1.66) · [SHA-256](../SHA256SUMS-2.1.66.txt) · [Release notes](../RELEASE_NOTES_2.1.66.md)
+
+The stable release has one installable Universal APK, one checksum file and one release note. The Universal APK includes the modern entry and the isolated compatibility runtime. Rootless installations require [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest). Rooted installations use LSPosed.
+
+Both build variants passed compilation, packaging and signature checks. The regression suite recorded 1,066 passes and one skipped private sample. A configured rootless device running TikTok 47.6.3 loaded the updated module after an in-place upgrade from 185. Rooted devices and individual feature behavior require separate verification.
+
+## 历史构建记录
+
+[旧版校验文件与发行说明](releases/README.md)保留原始文件名。下文的使用限制只适用于对应版本。
+
+## 2026-11-08 历史交付 2.1.23 /143 正式发行构建
 
 用户要求转为正式发行版，明确声明本版无法在无Root环境使用；只新增独立Toki更新检查及功能／修复说明，不继续修改LSPatch、宿主或设备网络。已授权上传，仅包含Toki产物／校验／发行说明及公开源码文档。
 
@@ -8,7 +20,7 @@
 
 策略／网络／持久化33项首轮定向回归通过；真实Compose交互和全量回归正在执行。正式构建使用既有生产证书、R8及资源裁剪、无debug后缀与可调试标志；与已公开2.0.51正式证书对照。正式签名与当前Debug不同，不会卸载或清数据强行安装。
 
-完整发行说明见[2.1.23](../RELEASE_NOTES_2.1.23.md)。旧章节是历史证据，不覆盖当前明确的无Root不可用声明。
+完整发行说明见[2.1.23](releases/RELEASE_NOTES_2.1.23.md)。此限制适用于 2.1.23。
 
 ### 2.1.23 正式产物与验收结果
 
@@ -202,7 +214,7 @@ APK `Toki-2.1.17-debug.apk`，88978047字节；SHA256 `2015debc9fac81b4000b79901
 
 63项定向用例全部通过、884项源码检查、592份构建输入前后一致，统一包和隔离载荷版本／签名／CRC／对齐／命名空间／关键类检查通过。包含真实回复总数非0而旧reply_count=0、旧页重新核验、正确回复任务选择、原文译文保留，以及2293／1879两种高度和偏移交接的屏幕坐标稳定测试。不是新版手机验收。
 
-APK：`Toki-2.1.6-debug.apk`，88592011字节，SHA-256 `9e49b38876a91684c91e2f2c164c25194afb3170c93b804f34371c1f47a9fd9e`。本轮没有安装、重启、修改手机设置、主动触发网络评论／翻译请求、清缓存或日志；设备数据仅留本地。详见[本轮真机调查与修复边界](DEVICE_CACHE_REPLY_FIELD_AND_SUBTITLE_ZH.md)。
+APK：`Toki-2.1.6-debug.apk`，88592011字节，SHA-256 `9e49b38876a91684c91e2f2c164c25194afb3170c93b804f34371c1f47a9fd9e`。本轮没有安装、重启、修改手机设置、主动触发网络评论／翻译请求、清缓存或日志；设备数据仅留本地。详见[2.1.6 变更记录](../CHANGELOG.md#toki-216)。
 
 ## 2.1.5-debug /125 — 评论计数同步与贴图稳定渲染（2026-11-06）
 
@@ -215,7 +227,7 @@ APK：`Toki-2.1.6-debug.apk`，88592011字节，SHA-256 `9e49b38876a91684c91e2f2
 
 59项定向用例累计通过、881项源码检查通过、592份生产输入一致；统一包和隔离载荷版本／证书／CRC／对齐／命名空间／关键类核对通过。含真实两帧GIF解码后反复重绑保持同Drawable、重叠回复去重、盘上／展示计数、档案变动通知、重复页有界退出及partial状态。不是全量回归或新版手机验收。
 
-APK：`Toki-2.1.5-debug.apk`，88591219字节；SHA-256 `41f4cec96619b80e6e553c7c59fd74de8fac4f01e6894720ceac7dcbe519cb4c`。没有安装、重启、改手机开关、主动触发下载／翻译请求、清日志或删缓存；旧APK保留。服务器不可获取条目仍无法保证补满设置上限。详情：[本轮修复与边界](COMMENT_COUNTS_AND_MEDIA_STABILITY_ZH.md)。
+APK：`Toki-2.1.5-debug.apk`，88591219字节；SHA-256 `41f4cec96619b80e6e553c7c59fd74de8fac4f01e6894720ceac7dcbe519cb4c`。没有安装、重启、改手机开关、主动触发下载／翻译请求、清日志或删缓存；旧APK保留。服务器不可获取条目仍无法保证补满设置上限。详情：[2.1.5 变更记录](../CHANGELOG.md#toki-215)。
 
 ## 2.1.4-debug /124 — 连续离线评论、独立回复配额、层级与按钮反馈（2026-11-06）
 
@@ -230,7 +242,7 @@ APK：`Toki-2.1.5-debug.apk`，88591219字节；SHA-256 `41f4cec96619b80e6e553c7
 
 82项定向测试累计通过，878项源码检查通过，592份生产输入构建前后一致。统一包／隔离载荷版本、证书、CRC、对齐、命名空间和关键新类检查通过。实际Android控件截图为本地合成数据，不是手机验收。本轮仅只读检查手机2.1.3与现有配置，未安装／重启／修改手机开关、主动触发联网、清日志／缓存或重下视频。手机是否全部恢复仍待验收，不能以单元测试替代。2.1.3字幕与CapCut修复保留，HDR仍停止。
 
-APK：`Toki-2.1.4-debug.apk`，88544379字节；SHA-256 `896ac96b42f7790fb0cba3917e066d1534111d98c15b74840f485f763034ab6c`。详情：[本轮修复与验收边界](OFFLINE_COMMENT_STREAM_AND_REPLIES_ZH.md)。
+APK：`Toki-2.1.4-debug.apk`，88544379字节；SHA-256 `896ac96b42f7790fb0cba3917e066d1534111d98c15b74840f485f763034ab6c`。详情：[2.1.4 变更记录](../CHANGELOG.md#toki-214)。
 
 ## 2.1.3-debug /123 — 字幕卡住、原生与离线评论、CapCut入口补充修复（2026-11-06）
 
@@ -244,7 +256,7 @@ APK：`Toki-2.1.4-debug.apk`，88544379字节；SHA-256 `896ac96b42f7790fb0cba39
 
 90项定向测试通过、867项源码检查、590份生产输入一致性核对通过；统一包和隔离载荷均通过版本、签名、CRC、zipalign、命名空间和新增类检查。没有运行全量回归、安装、重启、开关修改、清数据／日志或主动触发手机网络请求。HDR继续停止。证据只留本地忽略目录，不上传设备私有文件。
 
-APK：`Toki-2.1.3-debug.apk`，88339731字节；SHA-256 `5db62b002e6f04f18975c6f2eb3fb00c61ea7ff26965912208cdb0a06579d885`。详情见[本轮调查与修复边界](PLAYBACK_COMMENT_TEMPLATE_FIX_ZH.md)。
+APK：`Toki-2.1.3-debug.apk`，88339731字节；SHA-256 `5db62b002e6f04f18975c6f2eb3fb00c61ea7ff26965912208cdb0a06579d885`。详情见[2.1.3 变更记录](../CHANGELOG.md#toki-213)。
 
 ## 2.1.2-debug /122 — Real cached-comment GUI and shared subtitle page anchor (2026-11-06)
 

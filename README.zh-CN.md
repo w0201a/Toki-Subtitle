@@ -1,3 +1,11 @@
+# Toki 字幕版 2.1.66（186）
+
+**免 Root 请配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) 使用。** 已有 Root 的设备可通过 LSPosed 加载。两种方式使用同一个通用包。
+
+[下载正式版](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [校验文件](SHA256SUMS-2.1.66.txt) · [相比 2.1.23 的新增功能与历史修复](RELEASE_NOTES_2.1.66.md) · [验证范围](docs/FEATURE_STATUS_ZH.md)
+
+看视频时，字幕会随当前播放器移动。打开评论区后，可以逐条切回原文。在「页面内部净化」里可分别设置搜索、收件箱与视频页的控件。批量准备离线评论和字幕时，可在「下载 → 离线视频」开启多线程下载与翻译。
+
 赞助完全自愿，不影响功能使用。可在首页打开「赞助字幕版开发」，选择微信或支付宝并保存原图扫码。收款码作为应用公开资源随源码发布。
 
 [最近更新](CHANGELOG.md) · [问题与修复记录](docs/ISSUES_AND_FIXES.md) · [链接说明](docs/LINKS.md) · [发行流程](RELEASING.md)
@@ -6,7 +14,7 @@
 
 <img src="https://raw.githubusercontent.com/MeiYongAI/Toki/main/docs/assets/toki.svg" align="right" width="96" height="96" alt="Toki 图标">
 
-面向 TikTok 的 LSPosed 模块，让 TikTok 更合你的使用习惯。
+Toki 字幕版为 TikTok 提供字幕样式、评论翻译、播放控制与页面净化。
 
 [![构建](https://github.com/w0201a/Toki-Subtitle/actions/workflows/build.yml/badge.svg)](https://github.com/w0201a/Toki-Subtitle/actions/workflows/build.yml)
 [![许可证：MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -44,35 +52,30 @@ Toki 提供信息流过滤、播放控制、媒体工具和区域设置，采用
 
 ## 安装
 
-**2.1.23 需要 Root，不应按旧的 LSPatch／无 Root 实验流程安装本版本。正式 APK 与 Debug 签名不同；不要通过卸载或清数据来强行覆盖。**
-
-已验证的构建直接使用内置适配结果，首次启动无需查找。其他构建使用原生方法查找，2.0.16 Debug 在完成核对后自动应用。
+请先在独立 Toki 中导出设置。正式版与 Debug 版签名不同，遇到签名冲突时请保留原数据，核对安装来源。
 
 ## 使用条件
 
 | 条件 | 支持范围 |
 | --- | --- |
 | Android | Android 9（API 28）及以上 |
-| Root | **本版本必须具备；无法在无 Root 环境下使用** |
-| 框架 | 已正常运行且支持 **libxposed API 102** 的 LSPosed |
-| TikTok | 官方客户端；已适配版本：**47.1.4**、**47.0.3**、**46.8.3** |
+| 免 Root | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest)，按管理器说明配置目标 TikTok 和外部模块 |
+| Root | 支持 **libxposed API 102** 的 LSPosed |
+| TikTok | 免 Root 验证机使用 **47.6.3**，已核对 185 升级到 186 后的模块加载与配置读取 |
 | 模块作用域 | `com.zhiliaoapp.musically` 或 `com.ss.android.ugc.trill` |
 
-Toki **目前仅支持官方版 TikTok**，不支持或适配 TikTok Central 等第三方修改版。
-
-Toki 需要框架才能对 TikTok 生效。表中版本是既有基础适配范围；字幕扩展主要在 47.0.3 验证。其他版本可尝试自动结构适配，尚不作为实机兼容保证。
-不同下载渠道的构建可能包含不同代码，因此版本号相同也不代表所有功能
-都能正常使用。
+适配以官方 TikTok 客户端为基础。不同渠道的同版本可能包含不同代码。第三方改版客户端和其他构建的兼容性需单独验证。
 
 ### 启用模块
 
-1. 从 [Releases](https://github.com/w0201a/Toki-Subtitle/releases/latest) 下载并安装 Toki APK。
-2. 在 LSPosed 中启用 Toki，并在模块作用域中勾选已安装的 TikTok。
-3. 打开 Toki，检查首页的激活状态，并选择需要启用的功能。
-4. 强行停止 TikTok 后重新打开。如果出现方法查找窗口，请等待完成；
-   2.0.16 Debug 成功后自动应用功能，点击「知道了」关闭提示，切换视频刷新已有内容。
+1. 从[正式版页面](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66)下载并安装 `Toki-Subtitle-2.1.66-universal-release.apk`。
+2. **免 Root 设备** 在 Toki LSPatch 中核对目标应用与外部模块。已配置外部模块时，更新独立 Toki 即可。旧内嵌模式的副本不会随之更新，详见[免 Root 诊断](docs/NO_ROOT_DIAGNOSTIC_ZH.md)。
+3. **Root 设备** 在 LSPosed 中启用 Toki，勾选实际使用的 TikTok。两种方式任选其一。
+4. 重新打开 TikTok，等适配完成后返回 Toki 首页，核对加载版本和配置状态。若仍是旧版本，先核对管理器中选择的模块和目标应用。
 
 ## 使用
+
+在 TikTok 内长按底部「首页」打开模块设置，长按字幕可打开字幕编辑器。
 
 在 Toki 中设置功能、切换界面语言、查看功能状态，或从首页导入、导出配置。
 
@@ -97,8 +100,9 @@ Toki 需要框架才能对 TikTok 生效。表中版本是既有基础适配范�
 
 | 分类 | 功能 |
 | --- | --- |
+| 字幕与评论 | 原生或自定义样式、方向锁与拖动、评论和回复翻译、单条原文切换、评论贴纸保存。 |
 | 信息流过滤 | 跨视频列表过滤广告，包含作者主页。推荐页支持过滤直播、图文、标记为 AI 生成的视频与照片、话题及创作者推荐卡片，按关键词、作者、时长、播放量和点赞量筛选，并阻止离线视频插入。 |
-| 页面布局净化 | 顶栏、底栏、视频页面独立隐藏控件，包括金币奖励、活动卡片、停止连播按钮，并支持控件透明度调整。 |
+| 页面布局净化 | 分别选择顶栏、底栏、搜索页、收件箱和视频页的控件。支持按组件调节透明度、渐隐时间和恢复显示。 |
 | 播放控制 | 自定义倍速、自动清屏、全屏播放、进度条设置与跨视频页面的自动连播增强。 |
 | 媒体与工具 | 优先使用无水印下载地址、自定义保存目录、音频限制处理、翻译选项，以及评论原文或译文复制。 |
 | 区域设置 | 在 TikTok 内伪装地区、SIM 卡、语言、时区与位置，显示作者地区。 |
@@ -108,7 +112,7 @@ Toki 需要框架才能对 TikTok 生效。表中版本是既有基础适配范�
 
 ### 方法查找完成后如何生效
 
-2.0.16 Debug 查找成功后自动应用已核验的功能；关闭提示并切换视频即可刷新已有内容，无需再次重启或连接电脑。
+查找结束后，查看首页的加载版本与适配结果，再切换视频检查对应功能。
 如果方法查找失败，请在 Toki 查看功能诊断并[反馈问题](#参与贡献)。
 
 ### 扫描窗口出现前 TikTok 就闪退
@@ -127,9 +131,7 @@ Toki 需要框架才能对 TikTok 生效。表中版本是既有基础适配范�
 
 ### 修改设置后没有效果
 
-检查 Toki 是否已启用、LSPosed 作用域是否勾选了正确的 TikTok 包，
-以及 Toki 中对应功能是否开启。按功能状态页提示重启；
-如果适配失败，反馈时请注明 TikTok 版本和下载渠道。
+免 Root 请检查 Toki LSPatch 的外部模块，Root 请检查 LSPosed 作用域。核对 TikTok 加载的版本和功能开关，按状态页提示重启。反馈适配问题时，请注明 TikTok 版本、下载渠道及加载方式。
 
 ## 开发
 
@@ -175,13 +177,14 @@ Windows PowerShell 使用：
 ```
 
 如需检查 Release 变体，用 Wrapper 运行 `:app:lintRelease`。
-Release 构建启用 R8 和资源压缩。
+调试阶段可单独运行 `:app:testDebugUnitTest`。正式发行使用[通用包构建流程](RELEASING.md)，先验证兼容模块，再嵌入通用包。
 
 | 构建类型 | APK 输出路径 |
 | --- | --- |
 | Debug | `app/build/outputs/apk/debug/app-debug.apk` |
 | 未配置签名的 Release | `app/build/outputs/apk/release/app-release-unsigned.apk` |
 | 已配置签名的 Release | `app/build/outputs/apk/release/app-release.apk` |
+| 公开发行的 Universal | `app/build/outputs/apk/universal/app-universal.apk` |
 
 ### Release 签名
 
@@ -226,7 +229,7 @@ Toki 按启动时的配置选择要安装的功能。全部主功能关闭时，
 反馈问题时，请提供：
 
 - Toki 与 TikTok 版本，以及 TikTok 下载渠道。
-- Android 版本、设备型号和 LSPosed 版本。
+- Android 版本、设备型号和使用的 Toki LSPatch 或 LSPosed 版本。
 - 复现步骤、相关设置、预期结果与实际结果。
 - 方法查找是否完成、功能状态及相关 LSPosed 日志；闪退时提供同一次启动的崩溃日志。
 

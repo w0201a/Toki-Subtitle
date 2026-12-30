@@ -2,7 +2,18 @@
 
 Original Toki author: MeiYongAI. Subtitle edition contributors: 154Er and Gi-Ai154M.
 
-The default development build is Debug. Public releases use one signed unified APK containing the modern entry and an isolated legacy compatibility runtime. The presence of that runtime does not imply rootless support. **Version 2.1.23 requires Root and LSPosed; this version cannot be used without root.** Both layers enable R8 code optimization and resource shrinking, use the release certificate and disable debugging.
+Public releases use one signed Universal APK containing the modern entry and the isolated compatibility runtime. Both layers use the release certificate, R8 and resource shrinking with debugging disabled. For [2.1.66 (186)](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66), rootless users need [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest). Root users can use LSPosed. The Root requirement documented for 2.1.23 applies to that older release.
+
+## Verify the published download
+
+Download the APK and checksum from the same release. On Windows, run the following in their download directory and compare the full hash against the line for the APK.
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath .\Toki-Subtitle-2.1.66-universal-release.apk
+Get-Content -LiteralPath .\SHA256SUMS-2.1.66.txt
+```
+
+## Build a Universal package
 
 On Windows, with the local signing configuration available, run:
 
@@ -21,16 +32,18 @@ The dedicated release certificate differs from the development Debug certificate
 
 Before publishing, verify the APK signature using Android SDK `apksigner verify --verbose --print-certs` and scan the complete Git history using `gitleaks git --redact --config .gitleaks.toml`.
 
-Update `app/build.gradle.kts`, `CHANGELOG.md`, both READMEs and the curated issue record before committing. Stage only application sources, their tests, public documentation and necessary build files. Local device captures, raw diagnostics, host APKs, decompiled files, temporary scripts and private signing material remain local. Create the version tag on the pushed commit, attach the unified APK and checksums to a draft release, then publish after checking the remote assets.
+Update `app/build.gradle.kts`, `CHANGELOG.md`, both READMEs and the curated issue record before committing. Stage only application sources, their tests, public documentation and necessary build files. Local device captures, raw diagnostics, host APKs, decompiled files, temporary scripts and private signing material remain local. Create the version tag on the pushed commit, attach the Universal APK, SHA-256 file and release notes to a draft release, then publish after checking the remote assets.
 
 ## Incremental release records
 
 Every small change receives its own dated version entry in CHANGELOG.md, including Debug-only iterations. A production release adds a new summary entry; it never replaces prior entries. Update both READMEs and docs/ISSUES_AND_FIXES.md with the release status, verification scope and signature guidance. The current subtitle-edition source and release destination is w0201a/Toki-Subtitle; upstream links are attribution, not upload destinations.
 
+Keep current release notes and checksums at the repository root. Move superseded files to [the release archive](docs/releases/README.md) and update relative links. Review the full file list, including renames, before pushing. Preserve published tags and release assets.
+
 ## In-app update policy (2.1.23 onward)
 
 - Publish stable versions with numeric `vMAJOR.MINOR.PATCH` tags, for example `v2.1.23`. Drafts and prereleases are not automatic update candidates.
 - Keep new-feature and bug-fix notes in the release body. This is the plain-text content the app shows before a user explicitly opens the release page; do not rely on an external changelog alone.
-- Until rootless execution is actually restored and verified, retain the explicit Root-required limitation in release notes and the app UI.
+- Document the supported manager and update path first. Report rooted and rootless test coverage separately. Include known issues and a comparison with the preceding stable release.
 - The standalone app checks on first foreground opening and then at most once per month when opened, with persistent per-version notice deduplication. Automatic no-update and failure results are silent; manual checking remains available. There is no scheduled background service, automatic download, or automatic package installation.
 - Verify the remote uploaded APK/checksum/notes against local SHA-256 values while the release is still a draft. Publish the stable release and set it latest only after that verification. Never upload private signing material, host APKs, device logs, or debug fixture apps.

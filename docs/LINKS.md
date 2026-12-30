@@ -7,8 +7,11 @@
 | 入口 | 目标 | 说明 |
 | --- | --- | --- |
 | 字幕版源码／软件首页 GitHub | [w0201a/Toki-Subtitle](https://github.com/w0201a/Toki-Subtitle) | 当前字幕版维护仓库 |
-| 当前正式版（需要Root） | [v2.1.23](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.23) | 本版本无法在无Root环境下使用 |
-| 本版更新说明 | [RELEASE_NOTES_2.1.23.md](../RELEASE_NOTES_2.1.23.md) | 新功能、Bug修复、限制和签名说明 |
+| 当前正式版 | [v2.1.66](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) | Root 与免 Root 共用通用包 |
+| 免 Root 管理器 | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) | 管理器单独提供，详见[加载诊断](NO_ROOT_DIAGNOSTIC_ZH.md) |
+| 本版更新说明 | [2.1.66（186）](../RELEASE_NOTES_2.1.66.md) | 与 2.1.23 比较新增功能、历史修复和验证范围 |
+| 下载校验 | [2.1.66 SHA-256](../SHA256SUMS-2.1.66.txt) | 核对下载的通用包 |
+| 历史版本 | [旧校验文件与说明](releases/README.md) | 仅供核对对应版本 |
 | 最新发行版下载 | [Releases latest](https://github.com/w0201a/Toki-Subtitle/releases/latest) | GitHub 自动跳转最新正式发行版 |
 | 更新日志 | [CHANGELOG.md](../CHANGELOG.md) | 字幕版记录在前，上游历史在后 |
 | 问题与修复 | [ISSUES_AND_FIXES.md](ISSUES_AND_FIXES.md) | 按验证证据区分已修复与待回归 |

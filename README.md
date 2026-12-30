@@ -1,3 +1,11 @@
+# Toki Subtitle 2.1.66 (186)
+
+**Rootless users need [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest).** On rooted devices, enable Toki in LSPosed. Both setups use the same Universal APK.
+
+[Download the stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [Verify SHA-256](SHA256SUMS-2.1.66.txt) · [Changes since 2.1.23 and known issues](RELEASE_NOTES_2.1.66.md#english) · [中文说明](README.zh-CN.md)
+
+Subtitles follow the current player as you open comments. Switch one comment back to its original text without affecting the others. Choose which controls to hide in Search, Inbox and the video feed. To prepare comments and captions for offline viewing in parallel, enable multithreaded downloads and translation under Downloads → Offline videos.
+
 赞助完全自愿，不影响功能使用。可在首页打开「赞助字幕版开发」，选择微信或支付宝并保存原图扫码。收款码作为应用公开资源随源码发布。
 
 [Recent changes](CHANGELOG.md) · [Issues and fixes](docs/ISSUES_AND_FIXES.md) · [Link destinations](docs/LINKS.md) · [Release guide](RELEASING.md)
@@ -6,7 +14,7 @@ Sponsorship is voluntary and does not gate features. The provided payment QR ima
 
 <img src="https://raw.githubusercontent.com/MeiYongAI/Toki/main/docs/assets/toki.svg" align="right" width="96" height="96" alt="Toki icon">
 
-An LSPosed module that gives you more control over your TikTok experience.
+Toki Subtitle adds subtitle styling, comment translation, playback controls and page customization to TikTok.
 
 [![Build](https://github.com/w0201a/Toki-Subtitle/actions/workflows/build.yml/badge.svg)](https://github.com/w0201a/Toki-Subtitle/actions/workflows/build.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -49,36 +57,26 @@ through a Material 3 interface with 57 language options.
 | Requirement | Supported configuration |
 | --- | --- |
 | Android | Android 9 (API 28) or newer |
-| Root | **Required for this release; rootless use is unavailable** |
-| Framework | A working LSPosed installation supporting **libxposed API 102** |
-| TikTok | Official client; on-device adaptation uses code identity. TikTok **47.4.16** was exercised on a Huawei device; compatibility of every feature and future version is not guaranteed. |
+| Rootless | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) configured with the target TikTok app and the external Toki module |
+| Rooted | LSPosed with **libxposed API 102** support |
+| TikTok | On a configured rootless device running **47.6.3**, the module loaded and read its settings after the upgrade from 185 to 186. |
 | Module scope | `com.zhiliaoapp.musically` or `com.ss.android.ugc.trill` |
 
-Toki supports **official TikTok clients only**. Third-party modified clients,
-including TikTok Central, are not supported or adapted.
-
-Toki requires the framework to apply changes to TikTok. Other TikTok versions
-are outside the documented compatibility scope. Download
-variants can contain different code, so a listed version alone does not
-guarantee that every feature will work.
+Adaptation targets the official TikTok client. Code can differ across distribution channels even for the same version. Other builds and third-party clients require separate testing.
 
 ### Enable the module
 
-**2.1.23 requires Root. Do not follow rootless/LSPatch installation experiments for this release. A differently signed Debug build cannot be covered by the production APK; do not uninstall or clear its data to force installation.**
+Export your settings first. Production and Debug builds use different signatures. If Android reports a mismatch, keep the original data and check the source of the installed APK.
 
-1. Download and install the Toki APK from
-   [Releases](https://github.com/w0201a/Toki-Subtitle/releases/latest).
-2. Enable Toki in LSPosed and select your installed TikTok in the module scope.
-3. Open Toki, check the activation status on Home and choose the features you
-   want to enable.
-4. Force-stop TikTok and open it again. If a method-discovery dialog appears,
-   let it finish and dismiss the completion message. In 2.0.16 Debug, verified
-   features apply automatically; switch videos to refresh existing content.
-
-Verified builds use bundled adaptation results without first-run discovery. Other builds
-run native method discovery. In 2.0.16 Debug, results apply automatically after verification.
+1. Install `Toki-Subtitle-2.1.66-universal-release.apk` from the [stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66).
+2. Choose the setup that matches your device.
+   - **Rootless** — Check the target app and external module in Toki LSPatch. An existing external setup can use an in-place Toki update. A copy embedded in an older patched app stays at its previous version.
+   - **Rooted** — Enable Toki in LSPosed and select the installed TikTok package in its scope.
+3. Reopen TikTok, allow adaptation to finish and check the loaded version on Toki Home. If the previous version still appears, check the manager's target and module selection.
 
 ## Usage
+
+Long-press the Home tab in TikTok for in-app settings. Long-press subtitles to open the subtitle editor.
 
 Open Toki to configure features, change the interface language, view feature
 status or import/export settings from Home.
@@ -108,8 +106,9 @@ For supported manual offline downloads, Toki submits up to two groups of videos.
 
 | Area | Options |
 | --- | --- |
+| Subtitles and comments | Native and custom styling, directional drag locks, comment and reply translation, per-row original text and sticker saving. |
 | Feed filters | Filter ads across video feeds, including creator profiles. On For You, filter LIVE, photos, AI-labeled videos/photos, topic/creator cards, keywords, authors, duration, views and likes; block offline video insertion. |
-| Layout cleanup | Separate top navigation, bottom navigation and video-page controls, including rewards, activity cards and the stop auto-scroll button, plus opacity settings. |
+| Layout cleanup | Customize the top and bottom bars, Search, Inbox and video controls. Set opacity and fade timing for individual components. |
 | Playback | Custom speeds, automatic clean mode, centered or fullscreen video, background audio unlock, progress-bar options and enhanced auto scroll across video pages. |
 | Media and tools | Prefer watermark-free downloads, set custom save folders, handle audio restrictions, configure translation and copy original or translated comment text. |
 | Region | Spoof SIM/region, language, time zone and location within TikTok; display creator regions. |
@@ -119,9 +118,7 @@ For supported manual offline downloads, Toki submits up to two groups of videos.
 
 ### How to apply method-discovery results
 
-In 2.0.16 Debug, discovery applies verified features automatically. Dismiss the completion
-message and switch videos to refresh existing content. If discovery fails, check Toki's
-feature diagnostics and [report the problem](#contributing).
+Check the loaded version and adaptation status on Toki Home, then switch videos. If discovery fails, check feature diagnostics and [report the problem](#contributing).
 
 ### TikTok crashes before the discovery dialog appears
 
@@ -140,12 +137,11 @@ from the same launch with your [bug report](#contributing).
 
 ### A setting has no effect
 
-Check that Toki is enabled, the correct TikTok package is selected in LSPosed
-and the relevant feature is enabled in Toki. Follow any restart instruction on
-the feature status page. If adaptation fails, include the TikTok version and
-download source in your report.
+Check the external module in Toki LSPatch or the selected TikTok scope in LSPosed. Confirm the loaded version and feature switch. Follow restart instructions on the status page. Include your TikTok version, distribution channel and loading method in issue reports.
 
 ## Development
+
+Run `:app:testDebugUnitTest` for a test-only pass. The [release guide](RELEASING.md) covers the isolated compatibility module, Universal build, signing and package checks.
 
 [w0201a/Toki-Subtitle](https://github.com/w0201a/Toki-Subtitle) maintains this edition, its issues and releases, with contributions by 154Er and Gi-Ai154M. The original author is [MeiYongAI](https://github.com/MeiYongAI/Toki). The [upstream module catalog](https://github.com/Xposed-Modules-Repo/io.github.meiyongai.toki) distributes upstream builds, not this edition. See [RELEASING.md](RELEASING.md) for this edition’s release process.
 
@@ -198,6 +194,7 @@ Release builds enable R8 and resource shrinking.
 | Debug | `app/build/outputs/apk/debug/app-debug.apk` |
 | Release without signing configuration | `app/build/outputs/apk/release/app-release-unsigned.apk` |
 | Release with signing configuration | `app/build/outputs/apk/release/app-release.apk` |
+| Universal for publication | `app/build/outputs/apk/universal/app-universal.apk` |
 
 ### Sign a release
 
@@ -249,7 +246,7 @@ for questions and discussion.
 For a bug report, include:
 
 - Toki and TikTok versions, plus the TikTok download source.
-- Android version, device model and LSPosed version.
+- Android version, device model and Toki LSPatch or LSPosed version.
 - Reproduction steps, relevant settings, and expected/actual behavior.
 - Whether method discovery completed, feature status and relevant LSPosed logs.
   For crashes, include crash logs from the same launch.
@@ -293,9 +290,3 @@ or reuse content only with permission.
 Original author: Copyright © 2026 MeiYongAI. Subtitle edition contributions: © 2026 154Er and Gi-Ai154M. Licensed under the [MIT License](LICENSE).
 Dependency credits and licenses are listed in
 [Third-party notices](THIRD_PARTY_NOTICES.md).
-
-### Unified APK (2.0.36)
-
-Use the same signed APK for modern Root frameworks and LSPatch local or integrated mode. In integrated mode, updating the standalone module does not update the copy already embedded in TikTok. Long-press the TikTok Home navigation button for in-app settings; long-press subtitles for the subtitle editor.
-
-Build a unified test package with `scripts/build-universal.ps1 -ApiAar <api-102.0.0.aar>`. For official signing add `-PtokiProduction=true` with private signing properties configured. This disables debugging in both the outer package and embedded runtime. The package validator checks both entry points, API namespace isolation and identical discovery profiles. Signing files and device diagnostics must not be committed.
