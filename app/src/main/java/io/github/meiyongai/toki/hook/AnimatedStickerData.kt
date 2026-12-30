@@ -45,15 +45,20 @@ internal object AnimatedStickerData {
         frames.forEach { validFrame(it, width, height) }
         return Sequence(width, height, frames.toList(), plays, background, format)
     }
-    fun parse(bytes: ByteArray): Sequence {
+    internal data class Packet(val start: Int, val end: Int, val gifHeaderEnd: Int = 0,
+                               val transparent: Int = -1, val alpha: Boolean = false)
+
+    fun parse(bytes: ByteArray): Sequence = parse(bytes, null)
+
+    internal fun parse(bytes: ByteArray, packets: MutableList<Packet>?): Sequence {
         require(bytes.size in 1..CommentStickerMedia.MAX_BYTES)
         return when (CommentStickerMedia.format(bytes)?.extension) {
-            "gif" -> gif(bytes)
-            "webp" -> webp(bytes)
+            "gif" -> gif(bytes, packets)
+            "webp" -> webp(bytes, packets)
             else -> error("Animated conversion requires GIF or WebP source bytes")
         }
     }
-    private fun gif(bytes: ByteArray): Sequence {
+    private fun gif(bytes: ByteArray, packets: MutableList<Packet>?): Sequence {
         val input = Input(bytes)
         require(input.text(6) in setOf("GIF87a", "GIF89a"))
         val width = input.short(); val height = input.short(); dimensions(width, height)
@@ -65,6 +70,7 @@ internal object AnimatedStickerData {
             if (index == backgroundIndex) backgroundColor = color
         }
         if (globalColors > 0) require(backgroundIndex < globalColors)
+        val headerEnd = input.position
         var delay = 0; var disposal = Disposal.KEEP; var transparent = -1
         var plays = 1; var loopSeen = false
         val frames = mutableListOf<Frame>()
@@ -107,6 +113,7 @@ internal object AnimatedStickerData {
                 }
                 0x2c -> {
                     val x = input.short(); val y = input.short(); val w = input.short(); val h = input.short()
+                    val start = input.position - 4
                     val localFlags = input.byte()
                     val colors = if (localFlags and 128 != 0) 1 shl ((localFlags and 7) + 1) else globalColors
                     require(colors > 0 && transparent < colors)
@@ -117,13 +124,14 @@ internal object AnimatedStickerData {
                     val frame = Frame(x, y, w, h, delay, true, disposal, clear)
                     validFrame(frame, width, height)
                     require(frames.size < MAX_FRAMES); frames += frame
+                    packets?.add(Packet(start, input.position, headerEnd, transparent))
                     delay = 0; disposal = Disposal.KEEP; transparent = -1
                 }
                 else -> error("Invalid GIF block")
             }
         }
     }
-    private fun webp(bytes: ByteArray): Sequence {
+    private fun webp(bytes: ByteArray, packets: MutableList<Packet>?): Sequence {
         val input = Input(bytes)
         require(input.text(4) == "RIFF" && input.long() == bytes.size.toLong() - 8 && input.text(4) == "WEBP")
         var width = 0; var height = 0; var background = 0; var plays = 1; var extended = false; var animation = false
@@ -153,6 +161,7 @@ internal object AnimatedStickerData {
                     val frame = Frame(x, y, w, h, duration, flags and 2 == 0,
                         if (flags and 1 != 0) Disposal.CLEAR else Disposal.KEEP, background)
                     validFrame(frame, width, height)
+                    val start = input.position
                     var bitstreams = 0; var alpha = false; var lossless = false
                     while (input.position < end) {
                         require(end - input.position >= 8)
@@ -167,6 +176,7 @@ internal object AnimatedStickerData {
                         require(input.position <= end)
                     }
                     require(input.position == end && bitstreams == 1 && !(alpha && lossless))
+                    packets?.add(Packet(start, end, alpha = alpha))
                     require(frames.size < MAX_FRAMES); frames += frame
                 }
             }

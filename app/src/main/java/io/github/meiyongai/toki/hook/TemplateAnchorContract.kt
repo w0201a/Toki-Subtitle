@@ -14,7 +14,7 @@ internal class TemplateAnchorContract(val type: Class<*>, val bound: List<Method
             "CAPCUT" to 54, "PROP" to 28, "PROP_COMMERCIAL_EFFECT" to -28, "MV_TEMPLATE" to 29, "PHOTO_MV_ANCHOR" to 31,
             "ANCHOR_EDIT_EFFECT" to 64, "ANCHOR_UGC_TEMPLATE" to 65, "ANCHOR_AUTO_CUT" to 66, "ANCHOR_PUGC_TEMPLATE" to 78,
             "ANCHOR_PHOTO_MODE_TEMPLATE" to 87, "ANCHOR_TT_CC_TEMPLATE" to 110, "ANCHOR_AIGT_TEMPLATE" to 111,
-            "ANCHOR_SGT_TEMPLATE" to 127, "LYRIC_EFFECT_ANCHOR" to 120)
+            "ANCHOR_SGT_TEMPLATE" to 127, "LYRIC_EFFECT_ANCHOR" to 120, "CT_FILTER_ANCHOR" to 106)
         internal val allowedAnchorNames: Set<String> get() = inspectedAnchorCodes.keys
         private fun method(type: Class<*>, name: String, result: Class<*>, vararg args: Class<*>): Method =
             type.getMethod(name, *args).apply { check(returnType == result && !Modifier.isStatic(modifiers)); isAccessible = true }

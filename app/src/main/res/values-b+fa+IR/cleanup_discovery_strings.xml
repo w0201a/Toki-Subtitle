@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">موارد جدید رابط کاربری</string>
+    <string name="discovery_hint">موارد خارج از فهرست داخلی پس از بارگیری توسط TikTok اینجا نمایش داده می‌شوند.</string>
+    <string name="discovery_counts">جدید %1$d · کل %2$d · پنهان %3$d</string>
+    <string name="discovery_new">جدید</string>
+    <string name="discovery_mark_seen">علامت‌گذاری نتایج به‌عنوان دیده‌شده</string>
+    <string name="discovery_profile">نمایه</string>
+    <string name="discovery_side">نوار کناری ویدیو</string>
+    <string name="discovery_custom">قوانین سفارشی اشتراک‌گذاری نیز این مورد را پنهان می‌کنند</string>
+</resources>

@@ -193,14 +193,26 @@ internal class OfflineCommentListAdapter(private val context: Context, private v
             val labels = choices.map { (_, value, label) -> (if (value == selectedMode()) "• " else "") + context.getString(label) }
             dismissMenus()
             val withTranslation = if (cell.online.isEnabled) labels + cell.online.text.toString() else labels
-            rowMenu = TokiDialogs.builder(context).setTitle(R.string.toki_comment_actions).setItems(withTranslation.toTypedArray()) { _, which ->
+            val stickers = row.stickers()
+            val entries = withTranslation + stickers.mapIndexed { index, _ ->
+                context.getString(R.string.sticker_export) + if (stickers.size > 1) " " + (index + 1) else ""
+            }
+            rowMenu = TokiDialogs.builder(context).setTitle(R.string.toki_comment_actions).setItems(entries.toTypedArray()) { _, which ->
                 if (token == generation && valid() && snapshot?.rows?.any { it.id == row.id && it.source == row.source } == true) {
                     if (which < choices.size) {
                         val mode = choices[which].second
                         modes[row.id] = mode; render()
                         if (mode != OfflineCommentData.Mode.ORIGINAL && row.translation.isNullOrBlank()) cell.online.performClick()
                     }
-                    else cell.online.performClick()
+                    else if (which < withTranslation.size) cell.online.performClick()
+                    else snapshot?.let { current ->
+                        val asset = stickers[which - withTranslation.size]
+                        OfflineCommentMediaViews.saveSticker(context, current, asset, mediaLoader) {
+                            token == generation && valid() && snapshot?.rows?.any {
+                                it.id == row.id && it.source == row.source && asset in it.media
+                            } == true
+                        }
+                    }
                 }
             }.show()
         }

@@ -9,6 +9,7 @@ internal object OfflineCommentData {
         val source: String, val translation: String?, val language: String, val depth: Int,
         val replyCount: Long, val sourceTruncated: Boolean = false, val parentId: String = "",
         val media: List<Media> = emptyList(), val mediaKnown: Boolean = false) {
+        fun stickers() = media.filter { it.kind == MediaKind.STICKER }.distinctBy { it.id }
         fun text(mode: Mode): String = when {
             mode == Mode.ORIGINAL || translation.isNullOrBlank() || translation == source -> source
             mode == Mode.BILINGUAL -> source + "\n\n" + translation

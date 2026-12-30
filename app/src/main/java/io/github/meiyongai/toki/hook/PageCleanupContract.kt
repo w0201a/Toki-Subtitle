@@ -61,9 +61,13 @@ internal class PageCleanupContract(val item: PageCleanupItem, val type: Class<*>
                 owner?.let { root.get(it) as? View }
             }
         }
-        fun resolve(item: PageCleanupItem, loader: ClassLoader): PageCleanupContract {
+        fun resolve(item: PageCleanupItem, loader: ClassLoader): PageCleanupContract? {
             fun type(name: String) = Class.forName(name, false, loader)
             return when (item) {
+                PageCleanupItem.VIDEO_REPOST_GUIDE, PageCleanupItem.VIDEO_REPOST_INFO, PageCleanupItem.SEARCH_DETAIL_BAR, PageCleanupItem.SEARCH_SUGGESTIONS,
+                PageCleanupItem.SEARCH_TRENDS, PageCleanupItem.SEARCH_HISTORY, PageCleanupItem.INBOX_ACCOUNTS,
+                PageCleanupItem.INBOX_HORIZONTAL, PageCleanupItem.INBOX_FILTER_GUIDE,
+                PageCleanupItem.INBOX_FOLLOW_GUIDE, PageCleanupItem.INBOX_CONTACTS, PageCleanupItem.INBOX_BANNER, PageCleanupItem.INBOX_ARCHIVE_GUIDE -> null
                 PageCleanupItem.SEARCH_VOICE -> inflated(item,
                     type("com.ss.android.ugc.aweme.search.pages.middlepage.voiceentrance.VoiceFloatingButtonAssem"), "LLJZ")
                 PageCleanupItem.SEARCH_TAKO -> inflated(item,

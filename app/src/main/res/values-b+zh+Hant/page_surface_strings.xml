@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="page_cleanup_video">影片頁</string>
+    <string name="page_hide_video_repost_guide">隱藏「轉發給粉絲」</string>
+    <string name="page_hide_video_repost_guide_hint">阻止載入創作者名稱上方的轉發提示，隱藏轉發頭像旁的鉛筆引導氣泡。保留頭像、已發佈的轉發附言、編輯按鈕和分享選單。</string>
+    <string name="page_hide_search_detail_bar">隱藏影片詳情頁頂端搜尋列</string>
+    <string name="page_hide_search_detail_bar_hint">保留返回鍵。影片底部的搜尋推薦可在版面淨化中單獨隱藏。</string>
+    <string name="page_hide_search_suggestions">隱藏猜你喜歡（含推薦區熱門搜尋詞）</string>
+    <string name="page_hide_search_suggestions_hint">僅隱藏獨立的猜你喜歡卡片和卡片內的熱門字詞。與熱榜共用區域時保留。</string>
+    <string name="page_hide_search_history">隱藏搜尋紀錄</string>
+    <string name="page_hide_search_history_hint">僅隱藏搜尋頁的歷史紀錄區，保留已儲存的搜尋紀錄。</string>
+    <string name="page_hide_inbox_accounts">隱藏收件匣推薦帳號</string>
+    <string name="page_hide_inbox_accounts_hint">僅隱藏收件匣內的帳號推薦，保留對話和追蹤關係。</string>
+    <string name="page_hide_inbox_horizontal">隱藏收件匣頂端橫列內容</string>
+    <string name="page_hide_inbox_horizontal_hint">隱藏訊息清單上方整列可左右滑動的內容，保留訊息清單。</string>
+    <string name="page_hide_inbox_filter_guide">隱藏篩選分頁提示</string>
+    <string name="page_hide_inbox_filter_guide_hint">保留收件匣的篩選分頁和目前的篩選條件。</string>
+    <string name="page_hide_inbox_follow_guide">隱藏追蹤提示</string>
+    <string name="page_hide_inbox_follow_guide_hint">隱藏收件匣的追蹤提示和指示箭頭，保留追蹤按鈕。</string>
+    <string name="page_hide_inbox_archive_guide">隱藏自動封存提示</string>
+    <string name="page_hide_inbox_archive_guide_hint">僅隱藏提示卡片，保留自動封存設定和已封存的對話。</string>
+    <string name="page_hide_search_trends">隱藏熱門搜尋和搜尋熱榜</string>
+    <string name="page_hide_search_trends_hint">隱藏獨立的熱搜區域，保留搜尋紀錄。無法與其他內容分開的清單會保留。</string>
+    <string name="page_hide_inbox_contacts">隱藏收件匣聯絡人提示</string>
+    <string name="page_hide_inbox_contacts_hint">僅隱藏聯絡人提示，保留對話，不變更通訊錄權限。</string>
+    <string name="page_hide_inbox_banner">隱藏收件匣提示橫幅</string>
+    <string name="page_hide_inbox_banner_hint">僅隱藏已識別的可關閉提示橫幅，保留標題列和訊息清單。</string>
+    <string name="page_cleanup_choose">選擇影片頁、搜尋頁、收件匣和直播元件</string>
+    <string name="page_cleanup_hint">預設全部關閉。轉發提示和推薦帳號可在載入前攔截，其他項目隱藏已核實的元件。保留訊息和頁面資料。首次開啟後請在驗證完成後重新進入頁面。不支援的元件保留原樣。影片底部搜尋推薦在版面淨化中單獨設定。</string>
+    <string name="page_hide_video_repost_info">隱藏「誰轉發了此影片」</string>
+    <string name="page_hide_video_repost_info_hint">隱藏創作者名稱上方的轉發人、頭像和轉發附言。轉發引導仍由獨立開關控制，保留留言框和分享操作。</string>
+</resources>

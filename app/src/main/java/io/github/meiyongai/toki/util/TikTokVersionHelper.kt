@@ -55,8 +55,10 @@ object TikTokVersionHelper {
      * Callers:
      * - `io.github.meiyongai.toki.subtitle.ui.screen.HomeScreen`: 首页顶部 TikTok 状态卡片展示。
      */
-    fun getInstalledTikTokStatus(context: Context): TikTokInstallStatus {
-        return getInstalledTikTokStatuses(context).firstOrNull { it.isInstalled } ?: TikTokInstallStatus(isInstalled = false)
+    fun getInstalledTikTokStatus(context: Context, preferred: String? = null): TikTokInstallStatus {
+        val installed = getInstalledTikTokStatuses(context).filter { it.isInstalled }
+        return installed.firstOrNull { it.packageName == preferred } ?: installed.firstOrNull()
+            ?: TikTokInstallStatus(isInstalled = false)
     }
 
     /** Both whitelisted hosts remain individually selectable; never launch or scan an arbitrary package. */

@@ -70,28 +70,34 @@ class AppUpdateUiTest {
         compose.runOnUiThread { view.disposeComposition() }
         controller.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
-    private fun scene(source: ReleaseSource, store: Store = Store(), language: AppLanguage = AppLanguage.ENGLISH, onOpen: (String) -> Unit = {}) {
+    private fun scene(source: ReleaseSource, store: Store = Store(), language: AppLanguage = AppLanguage.ENGLISH, access: ShellAccess = ShellAccess.HIDDEN, showLabel: Boolean = true, onOpen: (String) -> Unit = {}) {
         val engine = UpdateEngine(ReleaseVersion(2, 1, 23), store, source, { 1_000_000 })
         view.setContent {
             val context = LocaleHelper.wrapContext(controller.get(), language, controller.get().resources.configuration)
             CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration) {
                 MaterialTheme { Surface { Column(Modifier.width(360.dp).padding(16.dp)) {
-                    RootOnlyReleaseNotice()
-                    AppUpdateSection(onOpenUrl = onOpen, engine = engine)
+                    PermissionNotice(access, false) {}
+                    AppUpdateSection(onOpenUrl = onOpen, engine = engine, showLabel = showLabel)
                 } } }
             }
         }
         compose.waitForIdle()
     }
-    private fun awaitIdle(calls: AtomicInteger) {
+    private fun openUpdates(calls: AtomicInteger) {
         compose.waitUntil(10_000) { calls.get() > 0 }
+        compose.onNodeWithTag("manual-update-check").assertDoesNotExist()
+        compose.onNodeWithTag("current-release-notes").assertDoesNotExist()
+        compose.onNodeWithTag("home-updates").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("installed-version").assertIsDisplayed()
         compose.waitUntil(10_000) {
             runCatching { compose.onNodeWithTag("manual-update-check").assertIsEnabled(); true }.getOrDefault(false)
         }
     }
     @Test fun noUpdateIsSilentAutomaticallyAndManualCheckShowsInlineFeedbackOnly() {
         val calls = AtomicInteger(); scene(ReleaseSource { calls.incrementAndGet(); null })
-        awaitIdle(calls)
+        compose.onNodeWithText("v2.1.23").assertIsDisplayed()
+        compose.onAllNodesWithText("App updates").assertCountEquals(0)
+        openUpdates(calls)
         compose.onAllNodesWithText("You are using the latest available stable version.").assertCountEquals(0)
         compose.onNodeWithTag("manual-update-check").performClick()
         compose.waitUntil(10_000) { calls.get() == 2 }
@@ -111,29 +117,77 @@ class AppUpdateUiTest {
         compose.runOnUiThread { controller.pause(); controller.resume() }
         compose.waitForIdle(); assertEquals(1, calls.get())
         compose.onAllNodesWithText("New version 2.1.24").assertCountEquals(0)
+        compose.onNodeWithText("v2.1.24").assertIsDisplayed()
+        openUpdates(calls)
+        compose.onNodeWithTag("available-release-notes").performClick()
+        compose.onNodeWithText(item.notes).assertIsDisplayed()
+        assertEquals(1, calls.get())
     }
-    @Test fun rootOnlyWarningAndCurrentFeatureFixNotesAreVisibleInChinese() {
-        val calls = AtomicInteger(); val chinese = AppLanguage.entries.first { it.languageTag == "zh-Hans" }
-        scene(ReleaseSource { calls.incrementAndGet(); null }, language = chinese); awaitIdle(calls)
-        compose.onNodeWithText("本版本需要 Root").assertIsDisplayed()
-        compose.onNodeWithTag("root-only-release-notice").assertIsDisplayed()
+    @Test fun noPermissionEnvironmentHidesAllPermissionTextEvenInReleaseNotes() {
+        val calls = AtomicInteger()
+        scene(ReleaseSource { calls.incrementAndGet(); null })
+        compose.onNodeWithTag("permission-notice").assertDoesNotExist()
+        openUpdates(calls)
+        compose.onNodeWithTag("current-release-notes").performClick()
+        for (name in listOf("Root", "ADB", "Shizuku")) {
+            compose.onAllNodesWithText(name, substring = true).assertCountEquals(0)
+        }
+    }
+    @Test fun directModeDoesNotAdvertiseTheBridge() {
+        val calls = AtomicInteger()
+        scene(ReleaseSource { calls.incrementAndGet(); null }, access = ShellAccess.SU_GRANTED)
+        compose.waitUntil(10_000) { calls.get() > 0 }
+        compose.onNodeWithTag("permission-notice").assertIsDisplayed()
+        compose.onNodeWithText("Root access granted").assertIsDisplayed()
+        compose.onAllNodesWithText("Shizuku", substring = true).assertCountEquals(0)
+    }
+    @Test fun bridgeAndCurrentFeatureFixNotesAreVisibleInChinese() {
+        val calls = AtomicInteger(); val chinese = AppLanguage.SIMPLIFIED_CHINESE
+        scene(ReleaseSource { calls.incrementAndGet(); null }, language = chinese, access = ShellAccess.ADB)
+        compose.waitUntil(10_000) { calls.get() > 0 }
+        compose.onAllNodesWithText("模块功能需要 Root").assertCountEquals(0)
+        compose.onNodeWithText("启动 TikTok 无需授权", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Shizuku（ADB）", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("不能证明模块已注入", substring = true).assertIsDisplayed()
+        compose.onNodeWithTag("permission-notice").assertIsDisplayed()
         val output = File("build/reports/app-updates").apply { check(isDirectory || mkdirs()) }
         val bitmap = compose.runOnIdle {
             val decor = controller.get().window.decorView
             Bitmap.createBitmap(decor.width, decor.height, Bitmap.Config.ARGB_8888).also { decor.draw(Canvas(it)) }
         }
-        File(output, "root-only-update-panel-zh.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        File(output, "adb-update-panel-zh.png").outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+        openUpdates(calls)
         compose.onNodeWithTag("current-release-notes").performClick()
         compose.onNodeWithText("新增功能与 Bug 修复").assertIsDisplayed()
         val context = LocaleHelper.wrapContext(controller.get(), chinese, controller.get().resources.configuration)
-        compose.onNodeWithText(context.getString(R.string.app_update_current_body)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.toki_current_changes)).assertIsDisplayed()
     }
     @Test fun automaticFailureIsSilentAndManualFailureIsInlineNotAPopup() {
-        val calls = AtomicInteger(); scene(ReleaseSource { calls.incrementAndGet(); error("offline") }); awaitIdle(calls)
+        val calls = AtomicInteger(); scene(ReleaseSource { calls.incrementAndGet(); error("offline") }); openUpdates(calls)
         compose.onAllNodesWithText("Could not check. You can try again manually later.").assertCountEquals(0)
         compose.onNodeWithTag("manual-update-check").performClick()
         compose.waitUntil(10_000) { calls.get() == 2 }
         compose.onNodeWithText("Could not check. You can try again manually later.").assertIsDisplayed()
         compose.onAllNodesWithText("New features and bug fixes").assertCountEquals(0)
+    }
+    @Test fun compactToolbarReturnsFromNotesWithoutRepeatingTheCheck() {
+        val calls = AtomicInteger()
+        scene(ReleaseSource { calls.incrementAndGet(); null }, showLabel = false)
+        openUpdates(calls)
+        compose.onNodeWithTag("current-release-notes").performClick()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag("installed-version").assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithTag("manual-update-check").assertDoesNotExist()
+        assertEquals(1, calls.get())
+    }
+    @Test fun diagnosticsOpensOnlyOnDemandAndCollapsesWithoutStartingCapture() {
+        view.setContent { MaterialTheme { Surface { TrialLogSection() } } }
+        compose.onNodeWithTag("diagnostics-details").assertDoesNotExist()
+        compose.onNodeWithTag("home-diagnostics").assertIsDisplayed().performClick()
+        compose.onNodeWithTag("diagnostics-details").assertIsDisplayed()
+        compose.onNodeWithText(controller.get().getString(R.string.common_close)).performClick()
+        compose.onNodeWithTag("diagnostics-details").assertDoesNotExist()
+        compose.onNodeWithTag("home-diagnostics").assertIsDisplayed()
     }
 }

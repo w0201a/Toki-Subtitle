@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">รายการใหม่ในหน้าจอ</string>
+    <string name="discovery_hint">รายการที่ไม่อยู่ในรายการเริ่มต้นจะแสดงที่นี่หลังจาก TikTok โหลดเสร็จ</string>
+    <string name="discovery_counts">ใหม่ %1$d · ทั้งหมด %2$d · ซ่อนอยู่ %3$d</string>
+    <string name="discovery_new">ใหม่</string>
+    <string name="discovery_mark_seen">ทำเครื่องหมายผลลัพธ์ว่าดูแล้ว</string>
+    <string name="discovery_profile">โปรไฟล์</string>
+    <string name="discovery_side">แถบด้านข้างวิดีโอ</string>
+    <string name="discovery_custom">กฎการแชร์ที่กำหนดเองซ่อนรายการนี้ด้วย</string>
+</resources>

@@ -16,6 +16,10 @@ def check(condition, message):
 def read(relative):
     return (ROOT / relative).read_text(encoding="utf-8")
 
+check((ROOT / "app/src/test/java/io/github/meiyongai/toki/hook/SubtitleRenderPolicyTest.kt").is_file()
+      and not (JAVA / "hook/SubtitleRenderPolicyTest.kt").exists(),
+      "render policy regression tests belong to the unit test source set")
+
 # Baseline language catalog additions must not silently fall back or break Android quote decoding.
 def catalog(path):
     return [(node.attrib['name'], ''.join(node.itertext())) for node in ET.parse(path).getroot() if node.tag == 'string']
@@ -61,7 +65,8 @@ check("uppercase(java.util.Locale.ROOT)" in regions, "country lookup uses locale
 
 prefetch = (JAVA / "hook/CaptionPrefetch.kt").read_text(encoding="utf-8")
 check("rows.mapValues" not in prefetch and ".take(128).toMap()" in prefetch, "track restore no longer calls mapValues on a List")
-check(prefetch.index("CaptionTimelineDiskCache.read(identity)") < prefetch.index("val body = read(location, generation, remote)"), "timeline archive is checked before network")
+timeline_transport = prefetch.split("internal class CaptionTimelineSource", 1)[1]
+check(timeline_transport.index("CaptionTimelineDiskCache.read(identity)") < timeline_transport.index("val body = read(location, generation, remote)"), "timeline archive is checked before network")
 cache = (JAVA / "hook/VideoCaptionCache.kt").read_text(encoding="utf-8")
 restore = cache.split("fun restore(", 1)[1].split("fun diagnostic", 1)[0]
 check("activeTracks[video] = source.track" in restore and "clear()" in restore, "restore resets stale state and restores active track ownership")
@@ -71,7 +76,7 @@ check('if (persistenceScheduled) flushCache()' in native, "pending snapshot is s
 ui = (JAVA / "ui/screen/LayoutCleanupSection.kt").read_text(encoding="utf-8")
 check("ConfigClient.addStateListener" in ui and "subscription.close()" in ui, "cleanup UI subscribes and disposes configuration listener")
 gradle = read("app/build.gradle.kts")
-check('versionCode = 143' in gradle and 'versionName = "2.1.23"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.23-debug / 143")
+check('versionCode = 186' in gradle and 'versionName = "2.1.66"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.66-debug / 186")
 for name in ("CaptionCacheCodec.kt", "CaptionCacheStorage.kt", "CaptionTimelineDiskCache.kt"):
     check((JAVA / "hook" / name).is_file(), name + " is present")
 plan = (JAVA / "hook/HostFeaturePlan.kt").read_text(encoding="utf-8")
@@ -80,7 +85,12 @@ scan = (JAVA / "hook/HostScanSession.kt").read_text(encoding="utf-8")
 check("fun liveCandidates" in plan and "fun admitLive" in plan, "late feature candidates and admission have separate contracts")
 activation = module.split("private fun activateLiveFeatures()", 1)[1]
 check(activation.index("install(feature, loader)") < activation.index("plan.admitLive(feature)"), "late activation installs hooks before admitting effective settings")
-check("activationInFlight" in activation and "HostScanPhase.SAVING" in activation, "late activation checks both active requests and actual scan phase")
+scan_guard = module.split("private fun scanRunning()", 1)[1].split("private fun claimManualRequest", 1)[0]
+check("activationInFlight" in activation and "if (scanRunning()) return" in activation and
+      all("HostScanPhase." + phase in scan_guard for phase in ("SCANNING", "EXTENSIONS", "SAVING")),
+      "late activation checks both active requests and all active scan phases")
+check(activation.index("if (scanRunning()) return") < activation.index("claimManualRequest(info)") <
+      activation.index("if (candidates.isEmpty()) return"), "late retry waits for running scans and survives unchanged switches")
 check("publish = false" in module and "if (publish || failed.isNotEmpty())" in module, "configuration refresh does not blindly republish its own notification")
 check("status.phase !in setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING)" in scan, "incremental scans reject active scan stages")
 appearance = (JAVA / "model/SubtitleAppearance.kt").read_text(encoding="utf-8")
@@ -207,6 +217,13 @@ for relative in ('ui/screen/HoldSpeedGestureSection.kt',):
     references = set(re.findall(r'R\.string\.([A-Za-z0-9_]+)', (JAVA / relative).read_text(encoding='utf-8')))
     check(references <= base_names, relative + ' gesture setting strings exist')
 
+check('edge_hold_speed_enabled' not in schema and 'EDGE_KEY' not in hold_hook and 'hold_speed_down_lock_enabled' in schema, 'native slide-down lock remains independent after removing extended speed and reverse')
+check(not any((JAVA / 'hook' / (name + '.kt')).exists() for name in ('EdgeHoldGesture', 'EdgeHoldPlayback', 'EdgeReversePlayback', 'EdgePlaybackTarget', 'EdgeSpeedPlayer')), 'retired gesture implementation is absent')
+layout_plan = (JAVA / 'hook/LayoutOpacityPlan.kt').read_text(encoding='utf-8')
+check('item = item.opacityParent' in layout_plan and 'plan.factor(target.group, target.element)' in (JAVA / 'hook/LayoutOpacityGate.kt').read_text(encoding='utf-8'), 'layout opacity resolves explicit item then aggregate and physical group')
+check(all('HostLayoutOpacity.acquire(' in (JAVA / ('hook/' + name + '.kt')).read_text(encoding='utf-8') for name in ('QuickCommentCleanupHook', 'TemplateCleanupHook', 'DanmakuEntranceHook', 'LayoutCleanupHook')), 'separate component registrations share the transition multiplier')
+check('SubtitleFrameGuard.keepDuringGap' in overlay and 'SubtitleFrameGuard.nativeAlpha' in overlay and 'reverseFrame(' in overlay, 'custom captions protect native gaps, restore host alpha and follow reverse timestamps')
+
 check('HoldSpeedThreshold.pixels(native' in hold_hook and 'maxOf(72f * density, touchSlop * 3f)' in hold_scope, 'disabled experiment thresholds have a local nonzero fallback rather than altering global experiment values')
 
 manual_core = (JAVA / 'hook/ManualCommentTranslation.kt').read_text(encoding='utf-8')
@@ -231,13 +248,13 @@ for relative in ('hook/ManualCommentDialog.kt', 'hook/ManualCommentTranslateHook
 local_policy = (JAVA / 'hook/TranslationNetworkPolicy.kt').read_text(encoding='utf-8')
 local_ticket = (JAVA / 'hook/LocalOnlyRequest.kt').read_text(encoding='utf-8')
 check('blocked = !sample()' in local_ticket and 'if (!blocked && !sample()) blocked = true' in local_ticket, 'local-only operation ticket cannot regain remote eligibility after a denial (source only)')
-check('!ConfigClient.isReady' in local_policy and 'NET_CAPABILITY_VALIDATED' in local_policy and 'catch (_: Exception) { false }' in local_policy, 'unknown configuration/connectivity/permissions fail closed without a network probe')
+check('ConfigClient.effectiveSnapshotOrNull() ?: return false' in local_policy and 'NET_CAPABILITY_INTERNET' in local_policy and 'NET_CAPABILITY_VALIDATED' in local_policy and 'catch (_: Exception) { false }' in local_policy, 'unknown configuration/connectivity/permissions fail closed without a network probe')
 check('"subtitle_local_only_enabled" to false' in schema and 'LocalTranslationSection()' in (JAVA / 'ui/screen/DashboardScreen.kt').read_text(encoding='utf-8'), 'local-only mode is persistent, default-off and exposed in both full settings surfaces')
 check(native.index('cache[videoId, text, sourceTrack]?.let') < native.index('if (!remote.permitsNetwork()) { localMiss(videoId); return }'), 'subtitle cache hits are checked before denying remote work')
 check('val remote = access()' in native and 'if (!remoteAllowed)' in native and 'job.remote.permitsNetwork()' in native, 'subtitle scheduling and result/retry handling consult operation tickets')
 transport_body = native.split('return request@{ text, complete ->', 1)[1]
 check(transport_body.index('if (!remote.permitsNetwork())') < transport_body.index('serviceField.get(null)') < transport_body.index('method.invoke(service, text)'), 'shared Toki translation transport guards before calling host remote service')
-check('val remote = TranslationNetworkPolicy.capture()' in prefetch and 'fetch(trackUrl, generation, remote)' in prefetch and 'fetch(track.url, generation, remote)' in prefetch and '?: loadCues(location, generation, remote)' in prefetch, 'caption operations capture access before submitting asynchronous work')
+check('val remote = TranslationNetworkPolicy.capture()' in prefetch and 'fetch(trackUrl, generation, remote)' in prefetch and 'fetch(track.url, generation, remote)' in prefetch and '?: source.loadCues(location, generation, remote)' in prefetch and 'private val source = CaptionTimelineSource { !closed && token == it }' in prefetch, 'caption operations capture access before submitting asynchronous work')
 http_body = prefetch.split('private fun read(', 1)[1].split('fun cancel()', 1)[0]
 check(http_body.index('remote.permitsNetwork()') < http_body.index('openConnection()') and http_body.count('remote.permitsNetwork()') >= 3, 'caption redirects/connect/read boundaries contain local-only checks')
 check('nextLocalOnly != localOnly' in (JAVA / 'hook/SubtitleFeature.kt').read_text(encoding='utf-8'), 'changing local-only mode cancels subtitle subscriptions and fetches')
@@ -275,7 +292,7 @@ for relative in ('hook/OfflineVideoHook.kt', 'ui/screen/OfflineVideoSection.kt')
     refs = set(re.findall(r'R\.string\.([A-Za-z0-9_]+)', (JAVA / relative).read_text(encoding='utf-8')))
     check(refs <= base_names, relative + ' offline-control string references exist')
 
-check('configurationReady && !localOnly && validatedNetwork' in local_policy and 'allowsRemote(ConfigClient.isReady' in local_policy, 'production network decision uses the explicit-local-only and connectivity rule')
+check('configurationReady && !localOnly && validatedNetwork' in local_policy and '!settings.boolean(KEY) && hasValidatedInternet()' in local_policy, 'production network decision uses the explicit-local-only and connectivity rule')
 check('SubtitleRemoteResume()' in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8') and 'translated == null) resetTranslation()' in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8'), 'visible subtitle render retries a missing translation on observed connectivity restoration')
 check('networkResumed && cues.isEmpty()' in prefetch, 'an observed reconnect can retry the missing current subtitle timeline without discarding cached cues')
 check('it.key == key && it.remote.permitsNetwork()' in native and '!it.current() || !it.remote.permitsNetwork()' in native, 'reconnect does not reuse a permanently denied old translation subscription')
@@ -308,9 +325,9 @@ check('"CachedCommentTranslateHook" to setOf(HostSymbol.COMMENT_TRANSLATION)' in
 check('NativeSubtitleTranslator.transport(loader)' in comment_online and 'LLILLIZIL' in comment_online and 'target() != selected' in comment_online, 'online comment channel reuses inspected host transport and validates actual target language')
 check('CachedCommentTranslateHook.watch' in comment_dialog and 'translation.close()' in comment_dialog and 'translation.cancel()' in comment_dialog, 'online comment sessions cancel on mode/feature/pause/window/reload lifecycle changes')
 check('TranslationNetworkPolicy.capture()' in comment_dialog and 'if (!remote.permitsNetwork())' in comment_dialog and 'requestTranslation' in comment_dialog, 'cached comments submit online text only from an explicit row action after hybrid/local-only checks')
-check('OfflineCommentListAdapter(context, ::valid, ::requestTranslation, ::renderSummary)' in comment_dialog and 'cached_comment_translate_action' in comment_adapter and 'fun update(' in comment_adapter, 'per-comment action, segmented progress and original/translation/bilingual result display are connected')
+check('OfflineCommentListAdapter(context, ::valid, { snapshot, row ->' in comment_dialog and 'if (!actions.running) requestTranslation(snapshot, row)' in comment_dialog and '}, ::renderSummary)' in comment_dialog and 'cached_comment_translate_action' in comment_adapter and 'fun update(' in comment_adapter, 'per-comment action, segmented progress and original/translation/bilingual result display are connected')
 check('CommentTranslationStore.restore' in comment_dialog and 'OfflineCommentArchive.updateTranslation' in comment_dialog and 'adapter.saved(row,target,text,result)' in comment_dialog, 'legacy translation restoration and confirmed per-video archive commits are connected to comment UI')
-check('state.failed == 0' in comment_session and '!state.busy' in comment_session and '!committed' in comment_session and 'token == generation' in comment_session, 'only complete current successful translated results are submitted for persistence, once')
+check('!busy && failed == 0' in comment_session and 'val text = state.cacheableTranslation' in comment_session and '!settled' in comment_session and 'if (!state.busy) settled = true' in comment_session and 'token == generation' in comment_session, 'only complete current successful translated results are submitted for persistence, once')
 check('listOf(account, video, comment, source, language)' in comment_key and 'SHA-256' in comment_key and 'putInt(bytes.size)' in comment_key, 'persisted result identity includes account/video/comment/exact source/target with length-prefixed hashing')
 check('MAX_RECORDS = 2000' in comment_store and 'MAX_CHARACTERS' in comment_store and '.commit()' in comment_store and 'Saved.FULL' in comment_store and '.remove(' not in comment_store and '.clear(' not in comment_store, 'private persistent cache is bounded and reports full/failed writes without eviction/deletion')
 for relative in ('hook/OfflineCommentListAdapter.kt', 'hook/OfflineCommentsDialog.kt', 'ui/screen/OfflineVideoSection.kt'):
@@ -325,7 +342,7 @@ check('HostCommentPageNetwork(loader)' in offline_hook and 'commentNetwork, comm
 check('CommentPageCodeGate.verify(context)' in page_network and 'LJJZZI' in page_network and 'DEFAULT' in page_network and 'contract.request.invoke(null, video, cursor, 20' in page_network, 'comment page adapter uses inspected native request and Rx contracts for one 20-item page')
 check(not any(token in page_network for token in ('OfflineCommentLifecycleListener', 'X.0FTg', 'openConnection(', '.remove(', '.clear(', '.delete(')), 'comment page adapter does not invoke the native predownload/cache-clear manager or construct its own HTTP requests')
 check('remote.permitsNetwork()' in page_network and 'reader.accountMatches(account)' in page_network and 'contract.id.invoke(model) == video' in page_network and 'once.compareAndSet(false, true)' in page_network, 'page dispatch and response acceptance check explicit-network eligibility, identity and duplicate callbacks')
-check('online.setOnClickListener' in comment_dialog and 'onlineContinuation = true' in comment_dialog and 'nextPage.setOnClickListener' in comment_dialog and 'main.postDelayed(it, 15000)' in comment_dialog, 'explicit online continuous loading and translation actions retain a 15-second request timeout')
+check('online.setOnClickListener' in comment_dialog and 'actions.beginOnline()' in comment_dialog and 'nextPage.setOnClickListener' in comment_dialog and 'main.postDelayed(it, 15000)' in comment_dialog, 'explicit online continuous loading and translation actions retain a 15-second request timeout')
 check('CommentPageMerge.merge(old, page, cursor)' in comment_dialog and 'OfflineCommentArchive.save(app,page.copy(rows = page.rows.filter { it.id in admitted }),cursor,replyRoot.orEmpty(), verifiedReplyTotals = true)' in comment_dialog and 'CommentSnapshotStore.read(app, account, video)' in comment_dialog, 'received pages merge and persist privately and local reload restores them')
 check('if (!active()) Saved.CANCELLED' in snapshot_store and snapshot_store.index('if (!active()) Saved.CANCELLED') < snapshot_store.index('.commit()'), 'snapshot persistence checks cancellation immediately before committing')
 check('old.nextCursor == requestedCursor' in page_merge and 'page.nextCursor > requestedCursor' in page_merge and 'old.account == page.account && old.video == page.video' in page_merge, 'page merges reject wrong account/video and non-progressing or mismatched cursors')
@@ -375,9 +392,9 @@ check('cacheRevision++' in native and 'cachedRevision != seenCacheRevision' in s
 invalidation = native.split('private fun invalidatePlaybackPresentation()', 1)[1].split('private val pump', 1)[0]
 check('releaseActive()' in invalidation and 'cache.clear()' not in invalidation and 'trackPrefetch.cancel()' not in invalidation, 'replay invalidation cancels stale foreground delivery without clearing completed translations or loaded timelines')
 progress_hook = subtitle_feature.split('module.trackHook(prefetchOwner, progress)', 1)[1].split('fun selectedPlayback', 1)[0]
-check(progress_hook.index('translator.playbackProgress') < progress_hook.index('chain.proceed()') and 'selection.owns(chain.thisObject, id)' in progress_hook, 'backward progress is classified for the selected holder before native frame callbacks')
-selection_hook = subtitle_feature.split('Establish the playback pass before native selection', 1)[1].split('val rootField', 1)[0]
-check(selection_hook.index('selectedPlayback(instance)') < selection_hook.index('chain.proceed()') and 'translator.selectVideo(id, instance)' in subtitle_feature, 'selection ownership is established before native first-frame emission and rechecked after the native call')
+check(progress_hook.index('translator?.playbackProgress') < progress_hook.index('chain.proceed()') and 'selection.owns(chain.thisObject, id)' in progress_hook, 'backward progress is classified for the selected holder before native frame callbacks')
+selection_hook = subtitle_feature.split('fun selectedPlayback(instance: Any)', 1)[1].split('val rootField', 1)[0]
+check(selection_hook.index('selectedPlayback(instance)') < selection_hook.index('chain.proceed()') < selection_hook.rindex('selectedPlayback(instance)') and 'translator?.selectVideo(id, instance)' in subtitle_feature, 'selection ownership is established before native first-frame emission and rechecked after the native call')
 
 mode_catalog = (JAVA / 'model/VideoFitMode.kt').read_text(encoding='utf-8')
 mode_geometry = (JAVA / 'hook/VideoDisplayGeometry.kt').read_text(encoding='utf-8')
@@ -415,7 +432,7 @@ page_contract = (JAVA / 'hook/PageCleanupContract.kt').read_text(encoding='utf-8
 page_gate = (JAVA / 'hook/PageCleanupCodeGate.kt').read_text(encoding='utf-8')
 page_hook = (JAVA / 'hook/PageCleanupHook.kt').read_text(encoding='utf-8')
 page_ui = (JAVA / 'ui/screen/PageCleanupSection.kt').read_text(encoding='utf-8')
-check(len(re.findall(r'^    (?:SEARCH|INBOX|LIVE)_[A-Z_]+\(PageCleanupGroup', page_items, re.M)) == 8, 'page cleanup catalog has eight independent inspected items')
+check(len(re.findall(r'^    (?:VIDEO|SEARCH|INBOX|LIVE)_[A-Z_]+\(PageCleanupGroup', page_items, re.M)) == 21 and page_items.count('surface = true') == 13, 'page cleanup catalog has eight original contracts and thirteen scoped layouts')
 check('"PageCleanupHook" to io.github.meiyongai.toki.subtitle.model.PageCleanupItem.entries.map { it.key }' in (JAVA / 'provider/ConfigSchema.kt').read_text(encoding='utf-8'), 'all page cleanup switches participate in default-off configuration schema')
 check('"PageCleanupHook"' in (JAVA / 'hook/HostFeaturePlan.kt').read_text(encoding='utf-8').split('val directHost =', 1)[1].split('\n', 1)[0], 'page cleanup can be installed without a navigation symbol scan')
 check('"PageCleanupHook" -> PageCleanupHook.init(this, loader)' in (JAVA / 'hook/TokiModule.kt').read_text(encoding='utf-8') and 'PageCleanupSection()' in (JAVA / 'ui/screen/DashboardScreen.kt').read_text(encoding='utf-8'), 'page cleanup is connected to module installation and dashboard settings')
@@ -425,13 +442,13 @@ check('getField("itemView")' in page_contract and 'it.name == "Ip"' in page_cont
 check('WeakReference(component)' in page_bindings and 'it.component.get() === component' in page_bindings and 'root.parent != null' in page_bindings and 'onViewAttachedToWindow(view: View) { activate(binding, view) }' in page_bindings, 'bounded weak-identity bindings wait for holder attachment and distinguish equality collisions')
 check(all(token in page_bindings for token in ('root is ViewStub', 'root is SurfaceView', 'root is TextureView', 'root === root.rootView', 'bindings.size >= capacity')), 'page cleanup excludes stubs, video surfaces and attached window roots and limits retained bindings')
 check('gate.unbind(owners.getValue(binding.item), root)' in page_bindings and 'bindings.toList().forEach(::unbind)' in page_bindings and 'removeOnAttachStateChangeListener' in page_bindings, 'root reuse, detach and disposal release visibility ownership and listeners')
-check('MessageDigest.getInstance("SHA-256")' in page_gate and 'Thread.currentThread().isInterrupted' in page_gate and 'matched.containsAll(required(it))' in page_gate and page_gate.count(' to "') == 6, 'component code gate verifies six expected DEX digests off the UI thread and supports cancellation')
+check('MessageDigest.getInstance("SHA-256")' in page_gate and 'Thread.currentThread().isInterrupted' in page_gate and 'matched.containsAll(required(it))' in page_gate and page_gate.count(' to "') == 11, 'component code gate verifies eleven expected DEX digests off the UI thread and supports cancellation')
 check('Executors.newSingleThreadExecutor' in page_hook and 'worker.execute' in page_hook and 'main.post' in page_hook and 'worker.shutdownNow()' in page_hook, 'page code verification and disposal are separated from main-thread view updates')
 check('val result = chain.proceed()' in page_hook and 'matches.filter { method in it.bound }' in page_hook and 'bindings.release(owner)' in page_hook, 'page native lifecycle proceeds before root binding and releases on unload')
 check('requested.intersect(supported)' in page_hook and '正在核验页面组件' in page_hook and '部分功能已注册' in page_hook and 'enabled.isNotEmpty()' in page_hook and 'PageCleanupHook.refreshStatus()' in (JAVA / 'hook/TokiModule.kt').read_text(encoding='utf-8') and 'fun refreshStatus()' in page_hook, 'unverified requested controls retain actual readiness after generic hook diagnostics')
 check('ConfigClient.addStateListener' in page_ui and 'subscription.close()' in page_ui and 'ConfigClient.putBoolean' in page_ui and 'PageCleanupGroup.entries' in page_ui and 'page_cleanup_save_error' in page_ui, 'grouped page settings subscribe, save independently and expose persistence failure')
 for locale in ('values', 'values-b+zh+Hans'):
-    strings = {n.attrib['name']: ''.join(n.itertext()) for filename in ('page_cleanup_strings.xml', 'cleanup_individual_strings.xml') for n in ET.parse(ROOT / 'app/src/main/res' / locale / filename).getroot() if n.tag == 'string'}
+    strings = {n.attrib['name']: ''.join(n.itertext()) for filename in ('page_cleanup_strings.xml', 'cleanup_individual_strings.xml', 'page_surface_strings.xml', 'strings.xml') for n in ET.parse(ROOT / 'app/src/main/res' / locale / filename).getroot() if n.tag == 'string'}
     references = set(re.findall(r'R\.string\.([A-Za-z0-9_]+)', page_items + page_ui)) - {'common_done'}
     check(references <= strings.keys(), locale + ' page cleanup labels and scope limitations exist')
 for relative in ('PageCleanupBindingsTest.kt', 'PageCleanupContractTest.kt', 'PageCleanupPolicyTest.kt'):
@@ -472,7 +489,7 @@ animation_decoder = (JAVA / 'hook/HostAnimatedStickerDecoder.kt').read_text(enco
 check((ROOT / 'docs/USER_WORK_ORDER.md').is_file() and '!/docs/USER_WORK_ORDER.md' in read('.gitignore'), 'user-selected four-item work order and deferred backlog are saved for publication')
 check('ANIMATED_GIF("gif", "image/gif")' in export_policy and 'ANIMATED_WEBP("webp", "image/webp")' in export_policy and 'val animated:' in export_policy, 'animated GIF and WebP have explicit export intents separate from static modes')
 check('source != StickerSource.STATIC && hasAnimation' in export_policy and 'asset.candidates(StickerSource.ANIMATED)' in sticker, 'animated export choices do not silently fall back to a static preview source')
-check('AnimatedStickerExporter.convert(context, loader, bytes, mode, active, operation)' in sticker and 'HostAnimatedStickerDecoder.requireInspectedCode(context)' in sticker, 'worker dispatch reaches real animation conversion and checks code availability before downloading animation assets')
+check('AnimatedStickerExporter.convert(context, loader, bytes, mode, active, operation)' in sticker and 'requireInspectedCode(context)\n                HostAnimatedStickerDecoder(loader' in animation_decoder and 'platform.render(index, expected, bitmap)' in animation_decoder and 'HostAnimatedStickerDecoder.requireInspectedCode(context)' not in sticker, 'host animation decoding requires verified code, with independent platform frame decoding available for other hosts')
 check('mode != StickerExportMode.ANIMATED_GIF' in exporter and 'Animation must not use a first-frame encoder' in exporter, 'static encoder rejects animated intent instead of exporting just the first frame')
 check('0x3b ->' in animation_data and 'input.position == bytes.size' in animation_data and 'Unsupported GIF disposal' in animation_data and 'GIF plain-text rendering cannot be preserved' in animation_data, 'GIF parsing requires a complete trailer and understood disposal/rendering semantics')
 check('NETSCAPE2.0' in animation_data and 'repetitions + 1' in animation_data and 'totalCs = (sourceMs + 5) / 10' in animation_containers, 'GIF repetition normalization and cumulative centisecond rounding are explicit')
@@ -652,7 +669,7 @@ check(all(('"' + feature + '" to ') not in startup_contract for feature in ('Sim
 check('ImmersiveFullScreenHook' in startup_contract and 'feature in liveFeatures' in plan and 'permitImmersiveLive' in plan, 'unverified immersive hosts retain startup values; code-verified installed live paths are promoted explicitly')
 check(all(feature not in startup_contract for feature in ('BackgroundAudioHook', 'PlaybackSpeedHook', 'SpeedOptions')), 'fixed speed, independent menu and audio read settings are no longer frozen to startup')
 activation_body = environment_module.split('private fun activateLiveFeatures() {', 1)[1].split('private fun installAdapted', 1)[0]
-check(activation_body.index('activatePlatformFeatures(app)') < activation_body.index('val info = hostInfo') < activation_body.index('HostScanPhase.SCANNING'), 'platform late setup precedes host-classloader and DEX scan prerequisites')
+check(activation_body.index('activatePlatformFeatures(app)') < activation_body.index('val info = hostInfo') < activation_body.index('if (scanRunning()) return'), 'platform late setup precedes host-classloader and DEX scan prerequisites')
 platform_body = environment_module.split('private fun activatePlatformFeatures(app: Application) {', 1)[1].split('private fun activateLiveFeatures()', 1)[0]
 check(platform_body.index('install(feature)') < platform_body.index('plan.admitLive(feature)') < platform_body.index('ConfigClient.refreshHostSession()'), 'platform business settings stay masked until installation and explicit admission succeed')
 check('processName != app.packageName' not in platform_body and 'activationInFlight' not in activation_body.split('activatePlatformFeatures(app)')[0], 'platform-only activation is not blocked by a main-process-only rule or an in-flight unrelated adapted installation')
@@ -692,7 +709,8 @@ check('method(type, "rootView", View::class.java)' in template_contract and '"LL
 check('"LLJLL"' in template_contract and 'cursor !== view' in template_contract and 'depth++ < 32' in template_contract and '"onDestroyView"' in template_contract, 'specific template-button binding requires its child inside its own content root and explicit release callbacks')
 check('WeakReference(source.identity)' in template_roots and 'WeakReference(source.context)' in template_roots and 'binding.identity.get() === value.identity' in template_roots and 'binding.context.get() === value.context' in template_roots, 'root refresh validates exact anchor/video identity so recycled contexts cannot inherit prior hiding')
 check('rows.size >= capacity' in template_roots and 'root !is ViewStub' in template_roots and 'root !is SurfaceView' in template_roots and 'root !is TextureView' in template_roots and 'root === root.rootView' in template_roots, 'bounded template bindings refuse stubs, video surfaces and attached window roots')
-check('onViewAttachedToWindow(view: View) { validate(binding) }' in template_roots and 'onViewDetachedFromWindow(view: View) { gate.unbind(rules.getValue(binding.element), view) }' in template_roots and 'rules.values.forEach(gate::detach)' in template_roots, 'detach releases visible ownership and reattachment/close revalidate or restore without stale root rules')
+template_detach = template_roots.split('override fun onViewDetachedFromWindow(view: View) {', 1)[1].split('}', 1)[0]
+check('onViewAttachedToWindow(view: View) { validate(binding) }' in template_roots and 'gate.unbind(rules.getValue(binding.element), view)' in template_detach and 'opacity?.bind(view, null, owner = TemplateCleanupHook.FEATURE)' in template_detach and 'rules.values.forEach(gate::detach)' in template_roots, 'detach releases visible ownership and reattachment/close revalidate or restore without stale root rules')
 check('roots.configure(if (ready) requested else emptySet())' in template_hook and 'if (!ready) return' in template_hook and 'owners.mapNotNull { it.get() }' in template_hook, 'observed pre-verification owners are replayed only after fingerprint success and cleanup remains off without both configuration and code readiness')
 check('if (owner == null || closed.get() || reading' in template_hook and 'reading = true' in template_hook and 'finally { reading = false }' in template_hook and 'val result = chain.proceed()' in template_hook, 'template lifecycle always proceeds natively and reflective root observation suppresses recursive getter callbacks')
 check('codeReady=$ready' in template_hook and 'owners.size >= 256' in template_hook and 'worker.shutdownNow()' in template_hook and 'roots.close()' in template_hook, 'template readiness/capacity metadata and asynchronous disposal are explicit without logging source identities')
@@ -894,6 +912,9 @@ check('pair[0] in result' in manual_request and 'previousToken' in manual_reques
 check(manual_home.index('R.string.home_host_current') < manual_home.index('R.string.manual_adaptation_title'), 'manual adaptation entry follows the current-host row')
 check('adaptationDialog(tikTokStatus.packageName)' in manual_home and 'ManualHostAdaptationDialog(host, onDismiss = dismiss)' in manual_home, 'home entry opens actual installed-host selection')
 check('saveManualHostAdaptation' in manual_dialog and 'ConfigClient.syncError?.let { throw it }' in manual_dialog, 'request saving is confirmed before presenting restart instructions')
+status_screen = (JAVA / 'ui/screen/HookStatusSection.kt').read_text(encoding='utf-8')
+check('ManualHostAdaptationDialog(' in status_screen and 'ConfigClient.putString(' not in status_screen and
+      'ConfigClient.deliveryConfirmed(changes)' in manual_dialog, 'status and home share scoped delivery checks')
 check('getInstalledTikTokStatuses(context).any' in manual_dialog and 'host.isInstalled && !saving && savedHost == null' in manual_dialog, 'uninstalled hosts cannot be requested and saved selections are locked')
 check('if (retryRequested) HostSymbol.entries.toSet()' in manual_host and 'if (retryRequested) java.util.Properties()' in manual_host, 'manual retry bypasses prior mappings and requests all known symbols')
 check('retryRequested || HostScanPlan' in manual_host and 'ExtensionSymbols.load(identity, checkNotNull(cache.parentFile), retryToken)' in manual_host, 'manual retry also bypasses bundled profiles and invalidates extension cache by nonce')
@@ -939,7 +960,7 @@ check('CommentStickerDownloadHook.isStickerComment(comment)' in read('app/src/ma
 download_comments = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentDownloadHook.kt')
 durable_comments = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentArchive.kt')
 check('X.0rF7' in download_comments and 'completion' in download_comments and 'fun sourcePage(' in download_comments and 'fun translateRow(' in download_comments and 'ingress.offer(video,' in download_comments, 'comment original and translated pages are produced by native offline-download completion rather than only opening the viewer')
-check('NativeSubtitleTranslator.transport(loader, ::capture)' in download_comments and 'NET_CAPABILITY_VALIDATED' in download_comments and 'reader.accountMatches(job.getString("account"))' in download_comments, 'separate opt-in download cache uses authenticated account and network checks independently from playback revision')
+check('NativeSubtitleTranslator.transport(loader, ::capture)' in download_comments and 'CommentNetworkAccess.current().background' in download_comments and 'reader.accountMatches(job.getString("account"))' in download_comments, 'separate opt-in download cache uses authenticated account and network checks independently from playback revision')
 check('noBackupFilesDir' in durable_comments and 'AtomicFile' in durable_comments and 'MAX_RECORDS' not in durable_comments and 'all.size >= 100' not in durable_comments, 'durable comment companions are per-video atomic files without legacy global record eviction')
 check('CLICK_CLEAR_ICON' in download_comments and 'clearAccountAfterManualClear' in download_comments and 'epoch:' in download_comments, 'only the inspected manual clear-all event schedules account-bound cleanup and cancels stale writers')
 check('OfflineCommentArchive.scoped' in comment_dialog and 'OfflineCommentPreferences.limit' in comment_dialog, 'offline viewer renders a bounded local comment tree past the legacy single snapshot cap')
@@ -948,7 +969,8 @@ offline_hold = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineVide
 check('OfflineNativeHoldContract.verify' in offline_hold and 'fresh.id != target.id' in offline_hold and '!fresh.offline' in offline_hold, 'offline native hold requires matched code and re-read selected offline identity before consumption')
 check('surface === selectedRoot' in native_offline and 'surface.rootView !== window' in native_offline and 'descendant(surface) && descendant(player)' in native_offline, 'native offline hold belongs to selected card/window without loosening generic overlay hit checks')
 check('rect.contains(videoBounds)' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineVideoHook.kt'), 'offline holds allow a native full-player sibling while still inspecting its interactive children')
-check('maxOf(200L, ViewConfiguration.getLongPressTimeout().toLong() - 100L)' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineVideoHook.kt'), 'offline local hold claims before the native disabled-action toast deadline')
+native_path = offline_hold.split('val nativeFeature = "OfflineNativeHold"',1)[1].split('module.deoptimize(native.run)',1)[0]
+check('ViewConfiguration.getLongPressTimeout().toLong() + 150L' in offline_hold and native_path.index('val result = chain.proceed()') < native_path.index('offerLocal(target)') and 'before.unchanged(window)' in native_path and 'canOpen(target, revision)' in native_path, 'offline mature hold gives the original native callback priority and guards the local fallback')
 check('LiveRoomFragment;->mY(IIZ)Z' in read('app/src/main/resources/toki-host-rules.tsv'), 'live lock follows the inspected room touch listener rather than removed UX(float) contract')
 check('HistoricalLocalValuesNotConfirmed' in mirror and 'queueUnsyncedHostValues' in store, 'historic local settings are not advertised as fully synchronized from an old ACK')
 for relative in ('hook/AuthorRegionMemory.kt','model/LocationPresets.kt','ui/screen/LocationPresetDialog.kt'):
@@ -968,7 +990,8 @@ font_store = read('app/src/main/java/io/github/meiyongai/toki/provider/SubtitleF
 font_provider = read('app/src/main/java/io/github/meiyongai/toki/provider/SubtitleFontProvider.kt')
 font_resolver = read('app/src/main/java/io/github/meiyongai/toki/ui/SubtitleFontResolver.kt')
 check('subtitle_bilingual_order' in preview and 'subtitle_bilingual_order' in overlay and 'SubtitleCaptionPresentation.display' in preview, 'bilingual line order is live-wired to preview and playback')
-check('val nativeMode = nativeAppearance && !bilingual' in overlay, 'bilingual ordering composes Toki text even when typography follows the native appearance')
+check('!SubtitleRenderPolicy.positionsNativeCaption(settings)' in overlay and 'SubtitleRenderPolicy.position(settings, draggedPosition)' in overlay and 'if (!styled) draggedPosition = null' not in overlay and 'configuration()?.let(SubtitleRenderPolicy::canDrag)' in overlay, 'native-looking translations use drag permission, saved offsets and lock-aware previews')
+check('val nativeMode = !styled && !bilingual' in overlay, 'bilingual ordering composes Toki text even when typography follows the native appearance')
 check('FontFileFormat.inspect(destination)' in font_store and 'validateTypeface(destination)' in font_store and 'createNewFile()' in font_store and '.delete(' not in font_store, 'font registration follows bounded structural/native validation without source deletion')
 check('authorize()' in font_provider and 'Binder.clearCallingIdentity()' in font_provider and 'mode != "r"' in font_provider and 'MODE_READ_ONLY' in font_provider, 'font provider authenticates host/manager UIDs and exposes read-only descriptors')
 check('selections[it] == key' in font_resolver and 'worker.execute(it)' in font_resolver and 'retryAt' in font_resolver, 'async font completion checks the current view selection and bounds retry/worker use')
@@ -982,10 +1005,17 @@ comment_status = read('app/src/main/java/io/github/meiyongai/toki/ui/screen/Offl
 check(all(name in download_comments for name in ('worker("toki-comment-index")', 'worker("toki-comment-pages")', 'worker("toki-comment-translations")')) and 'translatePage(' not in download_comments, 'comment registration, source pages and subtitle-channel translation have independent workers rather than whole-page translation blocking ingestion')
 check('const val BATCH_SIZE = 5' in comment_plan and 'if (!ready) return emptyList()' in comment_ingress and 'ingress.take(true)' in download_comments, 'pre-verification completion identities are retained and consumed in five-video batches after readiness')
 check('current.optLong("sourceRevision") != sourceRevision' in comment_jobs and 'epoch:' in comment_jobs and 'register(key' in comment_jobs, 'durable source/translation updates merge through source-revision and manual-clear epoch guards')
+check('jobs.commitPage(key, job, covered, quota)' in download_comments and 'main.post(pageReady)' in download_comments and 'if (saved) onSaved()' in comment_jobs, 'committed legacy pages wake translation and media even without a source timer')
+check('CommentCoreRollout.selection()' in download_comments and 'CommentCoreRollout.enabled()' not in download_comments.split('private fun publishedStatus()', 1)[1].split('fun refresh(', 1)[0] and 'OfflineCommentDownloadHook.publishedEngine()' in read('app/src/main/java/io/github/meiyongai/toki/hook/HookRuntime.kt'), 'runtime diagnostic reads only the engine that already published status')
+check('putString("storage", "legacy-v1")' in download_comments and 'report.putBoolean("network", enabled && TranslationNetworkPolicy.hasValidatedInternet())' in download_comments, 'legacy status refreshes connectivity independently of download workers')
 check('fun nextDelay(' in comment_plan and '300_000L' in comment_plan and 'attempts")>=3' not in download_comments, 'future failed jobs retain scheduled wakeups with capped backoff instead of a three-attempt permanent stop')
 check('getCronetInternalErrorCode' in comment_failure and 'getStatusCode' in comment_failure and 'getRequestLog' not in comment_failure and '.message' not in comment_failure, 'comment failure diagnostics extract only safe numeric codes and cause types without request logs or messages')
 check('LaunchedEffect(open, refresh)' in comment_status and 'if (open)' in comment_status and 'HookDiagnostics.request(context)' in comment_status and 'putBundle("offlineComments"' in read('app/src/main/java/io/github/meiyongai/toki/hook/HookRuntime.kt'), 'offline cache progress is available only on explicit settings-dialog queries through existing signed diagnostics')
-check('fun commitTranslation(' in durable_comments and 'it.id == row.id && it.source == row.source' in durable_comments and 'var archiveReadFailed = false' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentsDialog.kt'), 'background translation matches exact archived originals and corrupt archive reads preserve local fallbacks')
+check('OfflineCommentTranslationBatch.run' in download_comments and 'quotas(account, video) == limits' in download_comments and 'target() == lang' in download_comments and 'translationBatch(' in durable_comments, 'bounded offline batches recheck language and video quotas')
+parallel_ui = read('app/src/main/java/io/github/meiyongai/toki/ui/screen/OfflineVideoSection.kt')
+check('PARALLEL_DOWNLOADS to false' in schema and 'if (it) confirm = true else save(false)' in parallel_ui and 'if (confirm) AlertDialog' in parallel_ui and 'save(true)' in parallel_ui and 'parallel_downloads_warning' in parallel_ui, 'parallel downloads require explicit confirmation with visible effects')
+check('DownloadParallelism::current' in download_comments and 'DownloadParallelism::current' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt') and all('DownloadParallelism.enabled(settings)' in read('app/src/main/java/io/github/meiyongai/toki/hook/'+file+'.kt') for file in ['OfflineVideoDispatch','OfflineCaptionDownloads']), 'same opt-in gates video, captions, offline comments and live translations')
+check('fun commitTranslations(' in durable_comments and 'byId[row.id]' in durable_comments and 'result.source != row.source' in durable_comments and 'row.sourceTruncated' in durable_comments and 'OfflineCommentArchive.commitTranslations' in download_comments and 'var archiveReadFailed = false' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentsDialog.kt'), 'background translation matches exact archived originals and corrupt archive reads preserve local fallbacks')
 check('ready() && ConfigClient.isReady && ConfigClient.getBoolean(KEY) && draining.compareAndSet' in download_comments and 'if (ConfigClient.isReady && !ConfigClient.getBoolean(KEY)) return' in download_comments, 'early completion identities survive both code and configuration readiness without starting work while the cache option is disabled')
 check('maxOf(beforeRevision, current.optLong("sourceRevision"))' in comment_jobs, 'legacy job migration cannot roll source revisions back and admit a stale translation completion')
 
@@ -1033,7 +1063,11 @@ check('speedPress.owns' in offline_hook and 'module.deoptimize(speed.begin)' in 
 check('WeakReference' in rich_hold and 'it.revision == revision' in rich_hold and 'classes6.dex' in rich_speed_gate, 'native speed arbitration is weak, playback-scoped and guarded by the inspected host DEX')
 translator_source = read('app/src/main/java/io/github/meiyongai/toki/hook/NativeSubtitleTranslator.kt')
 check('if (!visible) { nativeFrames.remove(video); nativeFrameTexts.remove(video); return }' in translator_source and 'translator?.noteNativeFrame(id,' in subtitle_feature, 'hidden or empty native frames immediately release their timeline suppression lease')
-check('translating() && translator.canPrefetch(id)' in subtitle_feature and 'timelineEnabled = ::captionEnabled' in translator_source, 'native typography can use the cached playback timeline without enabling custom translation requests')
+check('translator.canPrefetch(id)' in subtitle_feature and 'SubtitleRenderPolicy.timeline(' in translator_source and 'captionEnabled(id)' in translator_source and 'selection.current(id) && translating()' not in subtitle_feature, 'custom original cues do not depend on translation, native preference remains honored')
+subtitle_ui = read('app/src/main/java/io/github/meiyongai/toki/ui/screen/SubtitleSettings.kt')
+check('SubtitleRenderPolicy.master(it)' in subtitle_ui and 'SubtitleRenderPolicy.choice(custom, enabled = true)' in subtitle_ui and '"subtitle_render_mode" to' not in subtitle_ui, 'style switch retains base and both selections enable overrides; Done never replays a stale mode')
+check('matchesTimeline(id, video, loadedIdentity, identity(id)' in prefetch and 'loadedTrack == selectedTrack' in prefetch and 'url == track(id)' not in prefetch, 'the active timeline survives a refreshed address for the same track')
+check('translator.timelineUpdated?.invoke(video)' in prefetch and 'presenter::timelineUpdated' in subtitle_feature and 'allowLookAhead()' in prefetch, 'current timeline completion notifies the presenter without authorizing translation lookahead')
 check('private val ends = LongArray' in read('app/src/main/java/io/github/meiyongai/toki/hook/CaptionTimeline.kt') and 'cueIndex.at(positionMs)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CaptionPrefetch.kt'), 'indexed movie timelines retain longer active cues under expired overlapping cues without per-frame index rebuilding')
 rich_zh = dict(catalog(ROOT / 'app/src/main/res/values-b+zh+Hans/offline_comment_rich_strings.xml'))
 rich_en = dict(catalog(ROOT / 'app/src/main/res/values/offline_comment_rich_strings.xml'))
@@ -1093,12 +1127,12 @@ check('OfflineCommentsSheet(context)' in rich_dialog and '.setPositiveButton(' n
 check('View.GONE' in comment_sheet and 'cache-details' in comment_sheet and 'LinearLayout.LayoutParams(-1, 0, 1f)' in comment_sheet, 'cache details are collapsed and comments own the remaining bounded sheet area')
 check('continueStream = {' in rich_dialog and 'adapter.append()' in rich_dialog and 'sheet.reload.setOnClickListener' in rich_dialog and 'limitButton.setOnClickListener' in rich_dialog, 'continuous scroll reload and per-video limits retain their real callbacks')
 check('cell.mediaScroll.visibility' in rich_adapter and 'cell.replies.visibility' in rich_adapter, 'empty comment media and reply placeholders do not consume row height')
-check('viewport.height * .78f - textHeight' in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8') and 'lastBaseY' not in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8'), 'all composed subtitle bindings share a page anchor independent of host caption relayout')
+check('height * .78f - textHeight' in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8') and 'lastBaseY' not in (JAVA / 'hook/SubtitleOverlay.kt').read_text(encoding='utf-8'), 'all composed subtitle bindings share a page anchor independent of host caption relayout')
 
-check('HostCaptionFile.read(app.filesDir, location)' in prefetch and prefetch.index('if (HostCaptionFile.isLocal(location))') < prefetch.index('CaptionTimelineDiskCache.read(identity)'), 'local realtime captions are read as bounded host files before the archived or HTTPS path')
+check('HostCaptionFile.read(app.filesDir, location)' in timeline_transport and timeline_transport.index('if (HostCaptionFile.isLocal(location))') < timeline_transport.index('CaptionTimelineDiskCache.read(identity)'), 'local realtime captions are read as bounded host files before the archived or HTTPS path')
 check('file.parentFile == allowed' in prefetch and 'MAX_BYTES = 1_048_576' in prefetch and 'check(current())' in prefetch, 'local caption reads enforce the canonical host directory, size and cancellation boundaries')
 check('nativeFrameTexts[video] == text' in translator_source and 'frameText.get(frame) as? String)' in subtitle_feature, 'duplicate native text cannot renew a stale frame suppression lease forever')
-check('installRequestPolicy(module, loader)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt') and 'CommentPageCodeGate.verify(app)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt'), 'native automatic comment request translation has its own exact-code guarded policy, not only a feature gate')
+check('installRequestPolicy(module, loader, automatic)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt') and 'CommentPageCodeGate.verify(app)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt'), 'native automatic comment request translation has its own exact-code guarded policy, not only a feature gate')
 check('OfflineCommentJobStore.repairSource(row' in download_comments and 'row.put("schema", 7)' in comment_jobs and 'refreshSource' in download_comments and '.name == "DEFAULT"' in page_network, 'existing offline jobs receive an additive fresh first-page repair through the normal server comment scene')
 check('!row.translation.isNullOrBlank() && CommentTranslationKey.normalizedTarget(row.language) == target' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslationStore.kt'), 'older auxiliary preferences cannot replace a current matching-language archive translation')
 
@@ -1111,15 +1145,29 @@ check('legacyCoordinator(load("X.0B4Q")' in template_contract and 'candidates?.s
 check('fun normalizeReplyPage' in durable_comments and 'normalizeReplyPage(read(replyPage), row.id)' in durable_comments, 'old and newly saved flat reply pages regain their real parent identity without deleting archives')
 check('tag = "comment-reply-relation"' in rich_adapter and 'drawLine(' in rich_adapter and 'R.string.toki_view_cached_replies' in rich_adapter, 'reply rows have explicit reply-to labels smaller avatars indentation and a thread rail')
 check('val choices = cell.buttons' in rich_adapter and 'button.isEnabled = true' in rich_adapter, 'all three row presentation choices remain visible even before translation is cached')
-check('prepareMedia(value.first)' in rich_dialog and 'OfflineCommentMediaStore.cache(app, account, video, asset)' in rich_dialog, 'explicit online additions prepare missing image and sticker bytes separately from local read-only preview')
+check('prepareMedia(value.first)' in rich_dialog and 'OfflineCommentMediaStore.cache(app, account, video, asset, ::active)' in rich_dialog and 'reader.accountMatches(account) && remote.permitsNetwork()' in rich_dialog and 'actions.current(token)' in rich_dialog, 'explicit online additions prepare missing image and sticker bytes separately from local read-only preview')
 check('OfflineCommentLimitOverrides.configured(app, account, video)' in rich_dialog and 'toki_limit_overridden' in rich_dialog, 'reading and online continuation use the same actual per-video and inherited limit shown in the sheet')
 
-check('CommentResponseTranslationQueue<Row>' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt') and 'val getItems = list.getMethod("getItems")' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentTranslateHook.kt'), 'automatic comment translation admits complete returned response lists and replies rather than only visible cells')
+comment_hook = (JAVA / 'hook/CommentTranslateHook.kt').read_text(encoding='utf-8')
+auto_session = (JAVA / 'hook/CommentTranslationSession.kt').read_text(encoding='utf-8')
+badge = (JAVA / 'hook/CommentTranslationBadge.kt').read_text(encoding='utf-8')
+check('display(row, text, complete)' in auto_session and 'if (complete && host.showing(cell, text)) host.markTranslated(cell, text)' in auto_session, 'only completed visible translations get a marker')
+check('contract.clearMarkers()' in comment_hook and 'if (s?.toString() != expected) detach()' in badge and 'view.text =' not in badge, 'comment decoration survives identical redraws and clears on host edits and disposal')
+comment_auto = (JAVA / 'hook/CommentAutomaticState.kt').read_text(encoding='utf-8')
+check('LJJJLZIJ' in comment_auto and 'X.06Fh' in comment_auto and 'automatic.enabled()' in comment_hook and 'automatic.enabled()' in (JAVA / 'hook/CommentPollTranslation.kt').read_text(encoding='utf-8'), 'automatic requests, response rows and polls respect the live native preference')
+check('OVERRIDE_TO_ORIGINAL' in comment_hook and 'session.chooseOriginal(' in comment_hook and 'row.key in originals' in auto_session and 'row.key !in originals' in auto_session, 'per-comment original selection guards queued, cached and visible translations')
+check('CommentResponseTranslationQueue<Row>' in auto_session and 'val getItems = list.getMethod("getItems")' in comment_hook and 'session.response(' in comment_hook and 'host.replies(' in auto_session, 'automatic comment translation admits returned pages and embedded replies independently of visible cells')
+check('session.bind(' in comment_hook and 'session.unbind(' in comment_hook and 'host.model(cell) !== model' in auto_session and 'host.render(' in auto_session, 'new bindings, unbind and verified rendering are connected to comment translation')
+check('actions.finishMedia(token)' in rich_dialog and 'actions.cancel()' in rich_dialog and 'adapter.cancelPending()' in rich_dialog and 'mediaWorker.queue.clear()' in rich_dialog, 'stopping a reader action clears pending rows and media without waiting for a late result')
+check('actions.guard { if (actions.preparing) translateLoaded() }' in rich_dialog and 'main.postDelayed(actions.guard { continueStream() }' in rich_dialog and 'actions.current(action)' in rich_dialog, 'stale translation and pagination callbacks cannot restart a stopped action')
+check('actions.pageReady()' in rich_dialog and 'OfflineCommentStreamPlan.next(snapshot, actions.canPage' in rich_dialog and 'schedulePage()' in rich_dialog, 'continuous comment reads wait for each admitted page and use independent cached-only translation passes')
+check('state.cacheableTranslation == null' in rich_dialog and 'actions.endRow()' in rich_dialog and '!actions.preparing && !actions.rowPending' in rich_dialog, 'partial translations finish without persistence and archive refresh waits for a pending write')
 check('sheet.feedback(message, busy)' in rich_dialog and 'tag = "cache-action-progress"' in comment_sheet and 'R.string.toki_action_stopped' in rich_dialog, 'comment actions publish visible busy results errors and explicit cancellation feedback')
 
-check('OfflineCommentStreamPlan.next(' in rich_dialog and 'nextPage.setOnClickListener { translationOnly = true' in rich_dialog, 'network continuation is an explicit bounded stream plan with independent reply cursors, not a visible next-page control')
+check('OfflineCommentStreamPlan.next(' in rich_dialog and 'nextPage.setOnClickListener' in rich_dialog and 'actions.beginLocal()' in rich_dialog, 'network continuation is an explicit bounded stream plan with independent reply cursors, not a visible next-page control')
 check('normalizeReplyPage(page, root)' in durable_comments and 'CommentSnapshotCodec.encode(durable)' in durable_comments, 'server reply roots are persisted and same-source rich metadata remains intact across reopen')
 
+check('fun indexReplies(' in rich_budget and 'replyIndex.directCount(candidate.id)' in download_comments and 'limits.indexReplies(after)' in download_comments and 'replies.directCount(row.id)' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentStreamPlan.kt'), 'fixed comment selections count direct and nested replies once before scanning roots')
 check('data class Quotas' in rich_budget and 'fun mergeScoped' in rich_budget and 'val rootFull = quotas.rootCount' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentStreamPlan.kt'), 'root comments and replies have independent counters with per-thread caps in reading and continuation')
 check('offline_comment_reply_limit' in schema and 'offline_comment_thread_reply_limit' in schema and 'fun replies(context: Context' in rich_limit, 'reply total and per-comment quotas are validated saved settings with visible editing controls')
 
@@ -1129,11 +1177,31 @@ check('storedRoots.size, storedReplies.size' in durable_comments and 'if (row.id
 
 check('"getReplyCommentTotal", java.lang.Long.TYPE' in comment_reader and 'depth, replyTotal, shortened' in comment_reader, 'offline reply scheduling reads the actual native reply_comment_total rather than only the unrelated zero reply_count')
 check('replyTotalsVersion' in durable_comments and 'OfflineCommentArchive.replyTotalsVerified' in download_comments, 'old pages with unverified reply totals are refreshed through metadata repair without removing originals or media')
-check('placementViewport()' in overlay and 'android.R.id.content' in overlay and 'viewportLocation[1] - overlayLocation[1]' in overlay, 'native and timeline mounting hosts share a window-content coordinate space rather than each host height')
+video_page = (JAVA / 'hook/SubtitleVideoPage.kt').read_text(encoding='utf-8')
+check('VideoViewCellRootView' in video_page and 'VerticalViewPager' in video_page and 'android.R.id.content' in video_page and 'SubtitleVideoPage.resolve(source)' in overlay, 'captions resolve a video cell below the pager and window content')
+viewport = (JAVA / 'hook/SubtitleViewport.kt').read_text(encoding='utf-8')
+check('playerBounds.resolve(host, mediaView())' in overlay and 'frame.place(text.measuredWidth, text.measuredHeight' in overlay and
+      'clipToPlayer(host, frame)' in overlay and 'overlay.clipBounds = visibleHost' in overlay and
+      'getLocalVisibleRect' not in video_page and 'getGlobalVisibleRect' not in video_page and
+      'child.matrix.mapRect(bounds)' in video_page and 'if (child === host) break' in video_page and
+      'SubtitlePlacement.onPage(width, height' in viewport, 'comments resize the player inside the cell while pager swipes only clip the placed label')
+check('frame.drag(origin, delta[0], delta[1]' in overlay and 'frame.offsets(box, saved' in overlay and
+      'SubtitlePlacement.drag(width, height' in viewport and 'label.left - left, label.top - top' in viewport and
+      'presenter.progress(view, id, position, player)' in subtitle_feature, 'rendering, hits and dragging use the same selected media coordinates')
+subtitle_gesture = (JAVA / 'hook/SubtitleGesture.kt').read_text(encoding='utf-8')
+check('gesture.openOnRelease(' in subtitle_gesture and 'postDelayed(hold' not in subtitle_gesture, 'a long press can still become a drag before release')
+host_entry = (JAVA / 'hook/HostSettingsEntry.kt').read_text(encoding='utf-8')
+check('gesture.down(onHome())' in host_entry and 'if (gesture.subtitle) dispatchCaptured(event)' in host_entry and 'requiresConfiguration = false' in host_entry, 'Home and subtitle gestures have distinct owners independent of settings refresh')
+check('homeAt(activity, touchX, touchY)' in host_entry and 'insideHome = homeBounds.contains(' in host_entry and 'event.getHistoricalX(i)' in host_entry, 'Home holds check the latest touch and cancel when a batched move leaves the original button')
 
 # v3: prove the installed path, not just preserved legacy implementation text.
 v3_repo = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentRepository.kt')
 v3_engine = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentEngine.kt')
+comment_access = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentNetworkAccess.kt')
+check(all(k in comment_access for k in ('effectiveSnapshotOrNull() ?: return NONE', 'OfflineCommentDownloadHook.KEY', 'TranslationNetworkPolicy.KEY', 'hasValidatedInternet()')) and 'CommentNetworkAccess.current().permits(w.manualAuthorized)' in v3_engine, 'comment requests check their own grant against a verified connection')
+check(v3_repo.count('val allowed = mayRun(access)') == 2 and v3_repo.count('AND $allowed') == 3 and 't.manual=0' in v3_repo and 'v.cache_enrolled=1' in v3_repo and 'verifyMedia=true,enrollForCache=false' in v3_engine, 'read-only registration does not grant background access and wake and claim honor both routes')
+check('repo.commitPage(w,page)' in v3_engine and 'scheduleWake(0L)' in v3_engine.split('repo.commitPage(w,page)', 1)[-1].split('private fun translate', 1)[0], 'committing the last page wakes idle translation and media workers')
+check('verifyMedia=true' in v3_engine and 'OfflineCommentMediaStore.file(context,a,v,m)' in v3_repo and "UPDATE assets SET ready=0" in v3_repo, 'a reopened video can repair a stale media completion without resetting its comments')
 v3_reader = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentReaderSheet.kt')
 v3_presenter = read('app/src/main/java/io/github/meiyongai/toki/hook/SubtitleSessionPresenter.kt')
 v3_controller = read('app/src/main/java/io/github/meiyongai/toki/hook/SubtitleDisplayController.kt')
@@ -1146,15 +1214,18 @@ check('observeVideo' in v3_reader and 'submitCommand' in v3_reader and 'readVide
 reader_index = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentReaderIndex.kt')
 check('it.take(2)' in reader_index and 'expanded' in reader_index and 'hasStableIds()=true' in v3_reader, 'two cached reply previews and stable row identities survive incremental refresh')
 check('val presenter = SubtitleSessionPresenter' in subtitle_feature and 'SubtitleOverlay(' not in subtitle_feature, 'installed subtitle hooks share exactly one session presenter, never competing renderer overlays')
+check('samePage(current, root)' in v3_presenter and 'samePage(current, it)' in v3_presenter and 'samePage(view, it)' in v3_presenter and 'controller.select("",-1,"")' in v3_presenter, 'same-video cell changes reset the presenter and reject late input from a neighbouring card')
+check('SubtitleFrameGuard.acceptsRenderer(' in v3_presenter and 'selectedByPlayer, current?.isAttachedToWindow == true, samePage(current, root)' in v3_presenter and video_page.index('if (isCell(current))') < video_page.index('if (current === window)'), 'the selected video cell rejects late frames before attaching to the window')
 check('timelineReady=ready' in v3_controller and 'SystemClock' not in v3_controller and 'nativeSources' in v3_presenter, 'caption controller uses track/playback state rather than a two-second native-frame expiry')
 
-check('private var selected: Boolean?' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentCoreRollout.kt') and 'if (!CommentCoreRollout.enabled())' in subtitle_feature and 'else initLegacy' in download_comments, 'rollout is frozen for a process, retains a default-off recovery route and cannot install both writers')
+check('private var selected: Boolean?' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentCoreRollout.kt') and 'CommentCoreRollout' not in subtitle_feature and 'else initLegacy' in download_comments, 'comment rollout keeps its recovery route and never changes the subtitle display owner')
 
 regression_reader = read('app/src/main/java/io/github/meiyongai/toki/hook/CommentReaderSheet.kt')
 valid_guard = regression_reader[regression_reader.index('fun valid()'):regression_reader.index('fun notify(')]
 check('current()' not in valid_guard and 'source.accountMatches(account)' not in valid_guard, 'pinned cached reader survives playback-holder and login-account changes while retaining Activity guards')
 check('runtime.readers.execute' in v3_engine and 'onlyVideo=video' in v3_engine, 'reader registration is not queued behind full backfill and only migrates its own video')
-check('progressCounts(reader.account(app))' in v3_engine and 'mapNotNull{repo.readVideo' not in v3_engine and 'scope_stats' in v3_repo, 'background diagnostics read compact persisted counters instead of decoding every comment under the global monitor')
+check('AND $registered AND NOT ($permitted)' in v3_repo and '"networkBlocked" to states.count' in v3_repo and 'containsKey("networkBlocked")' in comment_status, 'offline wait hints use the same grants as claims and retain legacy fallback')
+check('progressCounts(reader.account(app), access)' in v3_engine and 'mapNotNull{repo.readVideo' not in v3_engine and 'scope_stats' in v3_repo, 'background diagnostics read compact persisted counters instead of decoding every comment under the global monitor')
 check('repo.nextDelay' in v3_engine and 'main.postDelayed(tick,1500)' not in v3_engine and 'registerDefaultNetworkCallback' in v3_engine, 'idle comment workers have no permanent polling loop and resume on due work or network callbacks')
 check('nativeFrames[root]' in v3_presenter and 'nativeOwner' in v3_presenter and 'presenter.nativeRevision(root)!=previousRevision' in subtitle_feature, 'hidden sibling renderers cannot erase the selected native cue and a VM duplicate cannot overwrite a delivered renderer frame')
 
@@ -1172,7 +1243,7 @@ check("if (CommentReaderSheet.isReading) return@intercept false" in read("app/sr
 
 check('if (replyTotal > replies.orEmpty().size) truncated = true' not in local_identity and 'if(!seen.add(id))continue' in local_identity and '!page.hasMore&&(page.truncated||insufficientReply)' in v3_repo, 'missing embedded replies and duplicate IDs do not prematurely stop a valid main-comment cursor')
 
-check('CommentConcurrency(4)' in v3_engine and 'newFixedThreadPool(concurrency.limit(lane))' in v3_engine and 'NOT EXISTS(SELECT 1 FROM tasks flight' in v3_repo, 'comment translation has four bounded concurrent workers with one in-flight item per video and durable fair admission')
+check('CommentConcurrency(4, DownloadParallelism::current)' in v3_engine and 'newFixedThreadPool(concurrency.capacity(lane))' in v3_engine and 'concurrency.acquire(lane)' in v3_engine and 'NOT EXISTS(SELECT 1 FROM tasks flight' in v3_repo, 'comment translation has four bounded concurrent workers with one in-flight item per video and durable fair admission')
 
 check('SELECT payload FROM comments WHERE account=? AND video=? AND id=? AND source_hash=?' in v3_repo and 'UPDATE scope_stats SET text_ready=MIN(text_total,text_ready+1)' in v3_repo, 'translation admission and completion use keyed reads and incremental counts rather than whole-video reconciliation')
 
@@ -1185,7 +1256,7 @@ import xml.etree.ElementTree as lint_et
 lint_backlog = lint_et.fromstring(read('app/lint-baseline.xml'))
 check(len(lint_backlog) == 389 and all(x.get('id') == 'MissingTranslation' for x in lint_backlog), 'lint baseline is limited to enumerated existing extension translation fallback debt')
 
-check('root in rootIds&&limits.acceptsReplies(scope,root)' in v3_repo and 'if(q.acceptsReplies(scope,root))1 else 0' in v3_repo,
+check('root in rootIds&&replyIndex.acceptsReplies(root)' in v3_repo and 'if(replyIndex.acceptsReplies(root))1 else 0' in v3_repo,
     'only currently required reply streams affect scope completion; fulfilled quota does not erase historical failures')
 check('root_shortfall:' in v3_repo and 'coverageExplanation(s.reason)' in read('app/src/main/java/io/github/meiyongai/toki/hook/CommentReaderSheet.kt'),
     'real configured deficits and stream stop reasons remain readable rather than falsely prepared')
@@ -1204,7 +1275,7 @@ check('rowIndex.replies(r.id)' in regression_reader and 'rowIndex.byId[r.parentI
 
 # Companion process recreation must restore a manager-owned service without replacing a host/framework.
 pull_client = read("app/src/main/java/io/github/meiyongai/toki/util/FrameworkServicePullClient.kt")
-check('org.lsposed.lspatch.action.REQUEST_PUSH' in pull_client and 'org.lsposed.lspatch.IXposedServicePull' in pull_client and 'IBinder.FIRST_CALL_TRANSACTION' in pull_client, "companion recovery uses the installed manager pull protocol rather than a replacement injector")
+check('org.lsposed.lspatch.action.REQUEST_PUSH' in pull_client and 'org.lsposed.lspatch.IXposedServicePull' in pull_client and 'IXposedServicePull.Stub.asInterface(service)' in pull_client, "companion recovery uses the installed manager pull protocol rather than a replacement injector")
 check('MAX_ATTEMPTS = 3' in pull_client and 'TIMEOUT_MS = 5_000L' in pull_client and 'workerBusy.compareAndSet' in pull_client and 'app.unbindService(request)' in pull_client, "companion pull has bounded attempts, timeout, one worker and binding cleanup")
 check('LSPosedStatusHelper.requestConnection(this)' in read("app/src/main/java/io/github/meiyongai/toki/TokiApplication.kt") and 'LSPosedStatusHelper.requestConnection(applicationContext)' in read("app/src/main/java/io/github/meiyongai/toki/ui/MainActivity.kt"), "process recreation and foreground entry request recovery without starting TikTok")
 check('fun connect(acquire: () -> SharedPreferences): Boolean' in read("app/src/main/java/io/github/meiyongai/toki/provider/ConfigStore.kt") and 'connectionResultRejectsUnacknowledgedCommit' in read("app/src/test/java/io/github/meiyongai/toki/provider/ConfigStoreTest.kt"), "configuration connection result requires acknowledged publication and preserves failed state")
@@ -1214,7 +1285,71 @@ update_engine = read("app/src/main/java/io/github/meiyongai/toki/update/UpdateEn
 check('plusMonths(1)' in update_engine and update_engine.index('store.write(state.copy(nextAutomaticAt') < update_engine.index('source.latest()'), "monthly update attempt is persisted before networking, including failed checks")
 check('state.notified' in update_engine and 'fun claimNotice(' in update_engine and 'AtomicBoolean' in update_engine, "update notices are version-deduplicated with a single in-flight check")
 update_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/AppUpdateSection.kt")
+check('if (current == ManagerPage.HOME)' in ui_main and ui_main.count('AppUpdateSection(') == 1 and 'AppUpdateSection(' not in ui_home and 'VERSION_CODE' not in ui_home and 'home-updates' in update_ui and 'installed-version' in update_ui and 'manual-update-check' in update_ui and 'current-release-notes' in update_ui, "one Home header action exposes installed version, check and release notes")
+check('home-diagnostics' in log_ui and 'diagnostics-details' in log_ui and 'if (panelOpen) AlertDialog' in log_ui and log_ui.index('home-diagnostics') < log_ui.index('if (panelOpen) AlertDialog') < log_ui.index('diagnostics-details'), "diagnostics stay collapsed until the single Home row opens the details dialog")
 check('repeatOnLifecycle(Lifecycle.State.RESUMED)' in update_ui and 'if (manual) feedback' in update_ui and 'withContext(Dispatchers.IO)' in update_ui, "standalone foreground update checks are background-threaded and automatic empty/error results are silent")
-check('RootOnlyReleaseNotice()' in read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HomeScreen.kt") and '此版本无法在无 Root 环境下使用' in read("app/src/main/res/values-b+zh+Hans/app_update_strings.xml"), "this release prominently declares that it cannot be used without root")
+permission_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissions.kt")
+permission_policy = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissionPolicy.kt")
+check('PermissionNotice(access' in ui_home and 'if (!access.visible) return' in update_ui and
+      'RootOnlyReleaseNotice()' not in ui_home, "home hides permission text without a detected environment")
+check('su -> ShellAccess.SU_REQUESTABLE' in permission_policy and 'patch -> bridge' in permission_policy and
+      'else -> ShellAccess.HIDDEN' in permission_policy and 'if (patched) ShizukuHostControl.access' in permission_ui,
+      "root is preferred and Shizuku alone never identifies LSPatch")
+check('rememberHostPermissions()' in ui_main and 'rememberHostPermissions' not in ui_host and
+      'Lifecycle.State.RESUMED' in permission_ui and 'app.packageName != BuildConfig.APPLICATION_ID' in permission_ui and
+      'restartPackage(' not in permission_ui and '.stop(' not in permission_ui and 'gate.claim(' in permission_ui,
+      "only the foreground manager asks once and permission results never control hosts")
+for locale, launch, injection in (
+    ('values', 'no permission', 'cannot confirm module injection'),
+    ('values-b+zh+Hans', '启动 TikTok 无需授权', '不能证明模块已注入'),
+    ('values-b+zh+Hant', '啟動 TikTok 無需授權', '無法證明模組已注入'),
+):
+    notice = dict(catalog(ROOT / 'app/src/main/res' / locale / 'host_control_strings.xml'))
+    check('Root' in notice['host_su_title'] and 'ADB' in notice['host_adb_title'] and
+          'Shizuku' in notice['host_adb_title'] and all(term in notice['host_permission_scope'] for term in (launch,injection))
+          and not any(term in notice['toki_current_changes'] for term in ('Root', 'ADB', 'Shizuku')),
+          locale + ' separates control permissions and module status with neutral release notes')
 check('releases/latest' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt") and 'instanceFollowRedirects = false' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt"), "release metadata is bounded HTTPS from the official stable endpoint without redirect-following")
 check('monthlyScheduleUsesCalendarMonths' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt") and 'sameNewVersionCanPromptAutomaticallyOnlyOnce' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt"), "update regression covers calendar scheduling and persistent one-time notices")
+
+# Pinned maintainer AIDL and separate companion/module API contracts.
+check('aidl = true' in gradle and 'boolean requestPush();' in read("app/src/main/aidl/org/lsposed/lspatch/IXposedServicePull.aidl"), "maintainer v1.2 companion pull AIDL is generated in the Toki client build")
+capability_source = read("app/src/main/java/io/github/meiyongai/toki/util/FrameworkServiceCapabilities.kt")
+check('XposedService.API_101' in capability_source and 'PROP_CAP_REMOTE' in capability_source, "configuration service accepts documented API101 remote support without confusing it with module API102")
+status_source = read("app/src/main/java/io/github/meiyongai/toki/util/LSPosedStatusHelper.kt")
+check(status_source.index('FrameworkServiceCapabilities.requireConfigurationService') < status_source.index('connection.bind(service)'), "unsupported companion candidates cannot retire a live compatible configuration connection")
+
+check('url.isEmpty() && OfflinePlaybackContext.state.selectedOffline(id) && !realtimeSelected(id)' in prefetch and 'if (archivedOnly) CaptionTimelineDiskCache.read(identity)' in prefetch and '!restoreOffline(id, identity)' in prefetch, 'a stripped download can restore only its own selected and still-current offline track')
+check('"VideoTranslateHook" -> snapshot.boolean(OfflineVideoHook.KEY)' in plan, 'an offline-only installation supports the caption playback path without enabling translation')
+check('onGuideVerified()' in page_gate and 'matched.containsAll(guide)' in page_gate and 'repostGuide.configure(guideReady, enabled)' in page_hook, 'guide requests require the verified component and the explicit selection')
+check('save(guide, it)' in page_ui and 'save(item, it)' in page_ui and page_ui.count('ConfigClient.putBoolean(') == 1, 'the direct and grouped controls use the same setting writer')
+
+check('runWindow(batch, 4)' in download_comments and 'turn.number < maxTurns' in comment_plan and 'queue.addLast' in comment_plan, 'legacy continuation turns rejoin the tail and remain bounded')
+check('media_ready=MIN(media_total,media_ready+1)' in v3_repo and 'reconcile(' not in v3_repo.split('fun commitMedia(',1)[1].split('fun fail(',1)[0], 'media completion does not rebuild the video or unrelated pending tasks')
+
+check('fun retryBody(' in auto_session and 'attempt >= RETRY_MS.size' in auto_session and auto_session.count('return retryBody(binding, attempt)') >= 3, 'nonempty stale bodies have bounded redraws for translations and explicit original choices')
+
+panorama_menu = (JAVA / 'hook/PanoramaDownloadMenu.kt').read_text(encoding='utf8')
+check('PanoramaDownloadMenu.attach' in (JAVA / 'hook/HostSettingsEntry.kt').read_text(encoding='utf8') and 'PanoramaFeed.fromPost(activity, item)' in panorama_menu and 'activeModel' not in (JAVA / 'hook/PanoramaFeed.kt').read_text(encoding='utf8'), 'panorama follows the save action post without a feed selection fallback')
+check('current.any { it === proxy }' in panorama_menu and 'current.any { it === save }' in panorama_menu and 'album.matches(source())' in panorama_menu, 'panorama entry guards stale menus and rebound posts')
+track_archive = (JAVA / 'hook/CaptionTimelineDiskCache.kt').read_text(encoding='utf8')
+check('UPDATE tracks SET body=' in track_archive and 'INSERT OR REPLACE INTO tracks' not in track_archive, 'changing a track must preserve existing download links')
+stored_scan = (JAVA / 'hook/OfflineCaptionDownloads.kt').read_text(encoding='utf8').split('if (enabled && !active)', 1)[1].split('active = enabled', 1)[0]
+check('backfill(videos' in stored_scan and 'remoteAvailable()' not in stored_scan, 'local caption files in stored downloads remain eligible without connectivity')
+
+dash_contract = (JAVA / 'hook/HdrSelectionContract.kt').read_text(encoding='utf8')
+check('getDashBitRate' in dash_contract and 'getProperBitrateForDash' in dash_contract and 'HdrSelectionContract.verifyDash' in hdr_hook, 'DASH selectors and video rate getter require a separate verified implementation')
+check('scope.selectingDash(enabled, chain.args[0])' in hdr_hook and 'call.candidates(chain.thisObject, native, contract::hdrType)' in hdr_hook, 'DASH candidate copies are limited to the current synchronous video selection')
+check(all(name not in dash_contract for name in ['getAudioBitrate', 'setHitDashVideoBitrate', 'getRawBitRate', 'setHdrType']), 'DASH filtering leaves audio, cached hits, raw data and color flags under player control')
+
+policy_hook = hdr_hook.split('module.trackHook(FEATURE, target)', 1)[1].split('module.trackHook(FEATURE, contract.gate)', 1)[0]
+check('selection.call ?: return@intercept native' in policy_hook and 'ConfigClient.getBoolean' not in policy_hook,
+      'native HDR policy is unchanged outside a verified synchronous selection')
+check('jobs.updateTarget(account, target())' in download_comments and 'private fun updateJobs' in comment_jobs and
+      'row.optLong("epoch") != epoch || !update(row)' in comment_jobs, 'reconnect and language updates batch only current account jobs')
+check(download_comments.index('val page = saved?.takeIf') < download_comments.index('reader.parseModel(OfflineCommentArchive.model') <
+      download_comments.index('val response = await<Any>'), 'verified local comment pages skip parsing the archived video model')
+media_turn = download_comments.split('fun mediaRow(', 1)[1].split('fun failed(', 1)[0]
+check(media_turn.count('OfflineCommentArchive.scoped(') == 1 and 'OfflineCommentArchive.mediaTurn(' in media_turn and
+      'OfflineCommentArchive.mediaReady(' not in media_turn and 'turn.ready' in media_turn and 'quotas(account, video) != limits' in media_turn,
+      'media scheduling reuses one scoped selection and validates quotas before completion')

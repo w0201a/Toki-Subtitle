@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Uudet käyttöliittymän kohteet</string>
+    <string name="discovery_hint">Sisäisen luettelon ulkopuoliset kohteet näkyvät tässä, kun TikTok lataa ne.</string>
+    <string name="discovery_counts">Uusia %1$d · Yhteensä %2$d · Piilotettu %3$d</string>
+    <string name="discovery_new">Uusi</string>
+    <string name="discovery_mark_seen">Merkitse tulokset nähdyiksi</string>
+    <string name="discovery_profile">Profiili</string>
+    <string name="discovery_side">Videon sivupalkki</string>
+    <string name="discovery_custom">Myös omat jakosäännöt piilottavat tämän kohteen</string>
+</resources>

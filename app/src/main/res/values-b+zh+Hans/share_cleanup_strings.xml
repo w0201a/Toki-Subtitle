@@ -2,7 +2,7 @@
 <resources>
     <string name="share_cleanup_title">分享面板净化</string>
     <string name="share_cleanup_choose">分别选择要隐藏的组件</string>
-    <string name="share_cleanup_selected">已选择 %1$d 个具名选项</string>
+    <string name="share_cleanup_selected">已选 %1$d / %2$d 项</string>
     <string name="share_cleanup_hint">仅隐藏选中的项目。已跟踪的面板随设置更新；首次开启后请关闭分享面板再打开一次。关闭入口和未选中的项目保持可用。</string>
     <string name="share_cleanup_custom_enabled">启用额外精确动作标识</string>
     <string name="share_cleanup_custom_keys">额外动作标识</string>

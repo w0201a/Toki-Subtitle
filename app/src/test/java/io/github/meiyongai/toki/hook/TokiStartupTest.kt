@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import io.github.meiyongai.toki.subtitle.provider.ConfigStore
+import io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModuleInterface
 import java.lang.reflect.Executable
@@ -173,5 +174,55 @@ class TokiStartupTest {
         val module = module(preferences())
         module.onPackageReady(host())
         assertEquals(listOf("callApplicationOnCreate"), hooks.map { it.first.name })
+    }
+
+    @Test fun lateManualRequestRunsOnceWithNoFeatureChangeAndQueuesNextUntilIdle() {
+        val prefs = preferences()
+        val module = module(prefs)
+        val app = object : Application() {
+            override fun getPackageName() = TokiModule.PKG_TIKTOK_GLOBAL
+        }
+        val info = ApplicationInfo().apply {
+            packageName = app.packageName
+            dataDir = RuntimeEnvironment.getApplication().cacheDir.path
+            // Deliberately fail synchronous APK preparation before starting native work.
+            sourceDir = "$dataDir/missing-host.apk"
+        }
+        fun bind(name: String, value: Any) {
+            TokiModule::class.java.getDeclaredField(name).apply { isAccessible = true }.set(module, value)
+        }
+        bind("application", app)
+        bind("hostInfo", info)
+        bind("hostLoader", javaClass.classLoader!!)
+        val main = shadowOf(Looper.getMainLooper())
+        main.idle()
+        val session = HostScanController.session
+        var failures = 0
+        fun send(target: String, id: String, revision: Long) {
+            val request = ManualHostAdaptation.values(prefs.getString(ManualHostAdaptation.KEY, null), target, id)
+            prefs.edit().putString(ManualHostAdaptation.KEY, request.getValue(ManualHostAdaptation.KEY) as String)
+                .putLong(ConfigStore.REVISION, revision).commit()
+            main.idle()
+        }
+        session.addListener { if (session.status.phase == HostScanPhase.FAILED) failures++ }.use {
+            send(TokiModule.PKG_TIKTOK_TRILL, "other", 2)
+            assertEquals(HostScanPhase.IDLE, session.status.phase)
+            send(app.packageName, "first", 3)
+            assertEquals(1, failures)
+            assertEquals(ManualHostAdaptation.receiptId(app.packageName, "first"), session.manualReceipt?.requestId)
+            session.dismissResult()
+            send(app.packageName, "first", 4)
+            assertEquals(HostScanPhase.IDLE, session.status.phase)
+            session.begin()
+            send(app.packageName, "second", 5)
+            assertEquals(HostScanPhase.SCANNING, session.status.phase)
+            session.progress(1, 1)
+            session.saving()
+            session.ready()
+            main.idle()
+            assertEquals(2, failures)
+            assertEquals(ManualHostAdaptation.receiptId(app.packageName, "second"), session.manualReceipt?.requestId)
+            assertTrue(hooks.isEmpty())
+        }
     }
 }

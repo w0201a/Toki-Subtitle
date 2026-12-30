@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Jauni saskarnes elementi</string>
+    <string name="discovery_hint">Elementi, kas nav iebūvētajā sarakstā, šeit tiek rādīti, kad TikTok tos ielādē.</string>
+    <string name="discovery_counts">Jauni %1$d · Kopā %2$d · Paslēpti %3$d</string>
+    <string name="discovery_new">Jauns</string>
+    <string name="discovery_mark_seen">Atzīmēt rezultātus kā skatītus</string>
+    <string name="discovery_profile">Profils</string>
+    <string name="discovery_side">Video sānjosla</string>
+    <string name="discovery_custom">Paslēpts arī saskaņā ar pielāgotajiem kopīgošanas noteikumiem</string>
+</resources>

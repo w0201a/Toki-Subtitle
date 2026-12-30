@@ -137,7 +137,8 @@ internal data class HookFeatureStatus(
 internal data class HookProcessReport(
     val process: String,
     val updated: Long,
-    val reports: Map<String, HookFeatureReport>
+    val reports: Map<String, HookFeatureReport>,
+    val buildMessage: Int? = null
 ) {
     val isMain = ':' !in process
     val features = HookStatusCatalog.features.map {
@@ -156,13 +157,15 @@ internal data class HookProcessReport(
 }
 
 /**
- * 自动选择最近报告的 TikTok 主进程，不用辅助进程推断页面功能状态。
+ * 只查看所选应用的主进程，未指定应用时才选取所有主进程中的最新报告。
  * @param sessions 宿主查询返回的独立进程报告。
+ * @param selectedHost 当前选中的应用包名。
  * @return 最近的主进程报告；没有主进程时返回 null。
  * Callers: HookStatusContent、HookStatusModelTest。
  */
-internal fun currentHookSession(sessions: List<HookProcessReport>): HookProcessReport? =
-    sessions.filter { it.isMain }.maxWithOrNull(compareBy<HookProcessReport> { it.updated }.thenBy { it.process })
+internal fun currentHookSession(sessions: List<HookProcessReport>, selectedHost: String? = null): HookProcessReport? =
+    sessions.filter { it.isMain && (selectedHost == null || it.process == selectedHost) }
+        .maxWithOrNull(compareBy<HookProcessReport> { it.updated }.thenBy { it.process })
 
 /** Local results for each translation path; no raw user content or external diagnostics. */
 internal object TranslationPathCatalog {

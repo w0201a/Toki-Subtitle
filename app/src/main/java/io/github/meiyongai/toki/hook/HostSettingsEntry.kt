@@ -21,23 +21,10 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
     private val main = Handler(Looper.getMainLooper())
     private var dialog: HostSettingsDialog? = null
     private var dialogActivity: Activity? = null
-    private var target: View? = null
-    private var downX = 0f
-    private var downY = 0f
-    private var opened = false
-    private val hold = Runnable {
-        val view = target ?: return@Runnable
-        val activity = pages.keys.firstOrNull { it.window.decorView === view.rootView } ?: return@Runnable
-        opened = true
-        // End the host gesture before opening the window; no click follows the hold.
-        val now = android.os.SystemClock.uptimeMillis()
-        val cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, downX, downY, 0)
-        activity.window.decorView.dispatchTouchEvent(cancel); cancel.recycle()
-        open(activity)
-    }
     fun attach(app: Application, module: XposedModule, resources: ModuleResources) {
         this.module = module; this.resources = resources
         app.registerActivityLifecycleCallbacks(this)
+        PanoramaDownloadMenu.attach(module, app.classLoader)
     }
     fun openSubtitle(activity: Activity) = open(activity, subtitleOnly = true)
     internal fun showMessage(message: Int) {
@@ -60,13 +47,13 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
                 setLocales(android.content.res.Resources.getSystem().configuration.locales)
             })
     }
-    fun open(activity: Activity, subtitleOnly: Boolean = false) {
+    fun open(activity: Activity, subtitleOnly: Boolean = false, panoramaSource: (() -> PanoramaFeed.Album?)? = null) {
         if (!::resources.isInitialized || activity.isFinishing || activity.isDestroyed) return
         if (dialog?.isShowing == true && dialogActivity === activity) return
         dialog?.dismiss()
         dialogActivity = activity
         try {
-            dialog = HostSettingsDialog(activity, resources, subtitleOnly).also { window ->
+            dialog = HostSettingsDialog(activity, resources, subtitleOnly, panoramaSource).also { window ->
                 window.setOnDismissListener { if (dialog === window) { dialog = null; dialogActivity = null } }
                 window.show()
             }
@@ -76,27 +63,40 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
             android.widget.Toast.makeText(activity, "Toki 设置暂时无法打开", android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    internal fun homeLabel(view: View): Boolean {
-        val labels = listOf(view.contentDescription?.toString(), (view as? TextView)?.text?.toString())
-        return labels.any { it?.substringBefore(',')?.trim()?.lowercase() in setOf("home", "首页", "首頁", "ホーム", "beranda", "inicio", "accueil") }
-    }
+    internal fun homeLabel(view: View): Boolean = HostHomeGesture.label(view.contentDescription?.toString()) ||
+        HostHomeGesture.label((view as? TextView)?.text?.toString())
+
+    // MotionEvent.x/y and getGlobalVisibleRect both use this window's coordinates.
     internal fun homeAt(activity: Activity, x: Float, y: Float): View? {
         val root = activity.window.decorView
-        val bounds = Rect(); root.getGlobalVisibleRect(bounds)
+        val bounds = Rect()
+        if (!root.getGlobalVisibleRect(bounds) || !bounds.contains(x.toInt(), y.toInt())) return null
         // Only the bottom navigation band, never a video caption or a profile label.
-        if (y < bounds.bottom - 96 * root.resources.displayMetrics.density) return null
-        val navTop = bounds.bottom - 96 * root.resources.displayMetrics.density
+        val navTop = HostHomeGesture.navigationTop(bounds.bottom, root.rootWindowInsets?.stableInsetBottom ?: 0,
+            root.resources.displayMetrics.density)
+        if (y < navTop) return null
+        val symbol = HostSymbol.LAYOUT_BOTTOM_ITEM
+        val bottomItem = if (HostSymbols.available(symbol)) runCatching { HostSymbols.name(symbol) }.getOrNull() else null
         val maxWidth = bounds.width() / 3
         val queue = ArrayDeque<View>();queue.add(root);var visited = 0
         val candidates = mutableListOf<View>()
         while (queue.isNotEmpty() && visited++ < 1200) {
             val view = queue.removeFirst()
-            if (!view.isShown || !view.getGlobalVisibleRect(bounds) || bounds.bottom < navTop) continue
+            if (!view.isShown || view.alpha <= 0f || !view.getGlobalVisibleRect(bounds) || bounds.bottom < navTop) continue
+            // In compact navigation the title can be hidden while its icon remains clickable.
+            if (view.javaClass.name == bottomItem && bounds.top >= navTop && bounds.contains(x.toInt(), y.toInt())) {
+                val title = runCatching {
+                    view.javaClass.getMethod(HostSymbols.member(symbol, "view")).invoke(view) as? TextView
+                }.getOrNull()
+                if (homeLabel(view) || title?.let(::homeLabel) == true) return view
+                if (!title?.text.isNullOrBlank()) return null
+            }
             if (homeLabel(view)) {
                 var candidate: View? = view
                 repeat(4) {
                     val item = candidate ?: return@repeat
-                    if (item.getGlobalVisibleRect(bounds) && bounds.top >= navTop && bounds.width() <= maxWidth &&
+                    if ((item !== view || item.isClickable || item.isLongClickable || view !is TextView) &&
+                        item.getGlobalVisibleRect(bounds) && bounds.top >= navTop && bounds.width() <= maxWidth &&
                         bounds.contains(x.toInt(),y.toInt())) candidates.add(item)
                     candidate = item.parent as? View
                 }
@@ -107,23 +107,6 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
             other !== candidate && generateSequence(other.parent) { it.parent }.any { it === candidate }
         } }
         return leaves.singleOrNull()
-    }
-    private fun touch(activity: Activity, event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                main.removeCallbacks(hold);opened = false
-                target = homeAt(activity, event.rawX, event.rawY)
-                downX = event.rawX;downY = event.rawY
-                if (target != null) main.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
-            }
-            MotionEvent.ACTION_MOVE -> if (kotlin.math.abs(event.rawX-downX) > ViewConfiguration.get(activity).scaledTouchSlop ||
-                kotlin.math.abs(event.rawY-downY) > ViewConfiguration.get(activity).scaledTouchSlop) { main.removeCallbacks(hold);target = null }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> {
-                main.removeCallbacks(hold);target = null
-                val consumed = opened;opened = false;return consumed
-            }
-        }
-        return opened
     }
     private val whitespace = Regex("\\s+")
     private val settingsTitles = setOf("settings and privacy", "设置和隐私", "设置与隐私", "設定與隱私", "設定和隱私", "設定とプライバシー",
@@ -156,6 +139,88 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
     }
 
     private class Page(val activity: Activity) : ViewTreeObserver.OnGlobalLayoutListener {
+        // The resumed player and the launcher can implement dispatchTouchEvent separately.
+        private val subtitles = SubtitleGesture(activity)
+        private val gesture = HostHomeGesture()
+        var dispatching = false
+        private var downX = 0f
+        private var downY = 0f
+        private var touchX = 0f
+        private var touchY = 0f
+        private val homeBounds = Rect()
+        private var downTime = 0L
+        private val hold = Runnable {
+            if (!gesture.waiting || pages[activity] !== this) return@Runnable
+            if (!gesture.claim(activity.hasWindowFocus() && onHome())) return@Runnable
+            // Bypass DecorView.dispatchTouchEvent, which would re-enter the Activity and clear the claim.
+            val cancel = MotionEvent.obtain(downTime, android.os.SystemClock.uptimeMillis(),
+                MotionEvent.ACTION_CANCEL, touchX, touchY, 0)
+            try {
+                activity.window.superDispatchTouchEvent(cancel)
+            } catch (error: Exception) {
+                HookRuntime.event("HostSettings", "home cancellation unavailable type=" + error.javaClass.simpleName)
+            } finally { cancel.recycle() }
+            open(activity)
+        }
+        private fun onHome(): Boolean = try {
+            homeAt(activity, touchX, touchY)?.getGlobalVisibleRect(homeBounds) == true
+        } catch (error: Exception) {
+            HookRuntime.event("HostSettings", "home target unavailable type=" + error.javaClass.simpleName)
+            false
+        }
+        private inline fun subtitleAction(action: () -> Boolean): Boolean {
+            // A failed caption hit-test must never revoke the settings hook for the whole Activity.
+            try { return action() } catch (error: Throwable) {
+                if (error !is Exception && error !is LinkageError) throw error
+                HookRuntime.event("HostSettings", "subtitle input unavailable type=" + error.javaClass.simpleName)
+                return false
+            }
+        }
+        fun touch(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    main.removeCallbacks(hold)
+                    if (gesture.subtitle) subtitleAction { subtitles.close(); false }
+                    downX = event.x; downY = event.y; downTime = event.downTime
+                    touchX = downX; touchY = downY
+                    val captured = gesture.down(onHome()) {
+                        subtitleAction {
+                            io.github.meiyongai.toki.subtitle.provider.ConfigClient.isReady &&
+                                subtitles.touch(event) { x, y -> SubtitleOverlay.at(activity, x, y) }
+                        }
+                    }
+                    if (gesture.waiting) main.postDelayed(hold, ViewConfiguration.getLongPressTimeout().toLong())
+                    return captured
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    main.removeCallbacks(hold)
+                    if (gesture.subtitle) dispatchCaptured(event)
+                    return gesture.finish()
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    main.removeCallbacks(hold)
+                    if (gesture.waiting) gesture.finish()
+                }
+                MotionEvent.ACTION_MOVE -> if (gesture.waiting) {
+                    // A small move near the edge can leave Home without crossing touch slop.
+                    // Use the original bounds for moves and re-check the live target on timeout.
+                    val slop = ViewConfiguration.get(activity).scaledTouchSlop
+                    for (i in 0..event.historySize) {
+                        touchX = if (i == event.historySize) event.x else event.getHistoricalX(i)
+                        touchY = if (i == event.historySize) event.y else event.getHistoricalY(i)
+                        gesture.move(touchX - downX, touchY - downY, slop,
+                            insideHome = homeBounds.contains(touchX.toInt(), touchY.toInt()))
+                        if (!gesture.waiting) break
+                    }
+                    if (!gesture.waiting) main.removeCallbacks(hold)
+                }
+            }
+            if (gesture.subtitle) dispatchCaptured(event)
+            return gesture.opened || gesture.subtitle
+        }
+        private fun dispatchCaptured(event: MotionEvent) {
+            subtitleAction { subtitles.touch(event) { _, _ -> null } }
+        }
         private var entry: TextView? = null
         private var heading: TextView? = null
         private var disposed = false
@@ -163,6 +228,7 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
         private var nextScanAt = 0L
         private val check = Runnable { pending = false; if (!disposed) scan() }
         override fun onGlobalLayout() {
+            if (!disposed) PageCleanupHook.layoutChanged(activity)
             if (!disposed && !pending) {
                 pending = true
                 main.postDelayed(check, maxOf(150L, nextScanAt - android.os.SystemClock.uptimeMillis()))
@@ -182,8 +248,6 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
             if (entry?.parent == null) {
                 val density = root.resources.displayMetrics.density
                 fun dp(value: Int) = (value * density + 0.5f).toInt()
-                val dark = activity.resources.configuration.uiMode and
-                    android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
                 val button = android.widget.Button(resources.createActivityContext(activity)).apply {
                     text = context.getString(R.string.host_settings_title)
                     contentDescription = text
@@ -191,15 +255,15 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
                     isAllCaps = false
                     minHeight = dp(48)
                     minimumWidth = dp(100)
-                    setTextColor(if (dark) 0xFFF5F5F5.toInt() else 0xFF161823.toInt())
+                    setTextColor(context.getColor(R.color.toki_ui_on_accent))
                     val shape = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(24).toFloat()
-                        setColor(if (dark) 0xFF303440.toInt() else 0xFFF1F1F2.toInt())
+                        cornerRadius = dp(6).toFloat()
+                        setColor(context.getColor(R.color.toki_ui_accent))
                     }
                     background = android.graphics.drawable.RippleDrawable(
                         android.content.res.ColorStateList.valueOf(0x22696969), shape, null)
                     setPadding(dp(20), dp(8), dp(20), dp(8))
-                    elevation = dp(6).toFloat()
+                    elevation = dp(3).toFloat()
                     setOnClickListener { open(activity) }
                 }
                 entry = button
@@ -209,15 +273,26 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
                 })
             }
         }
-        fun dispose() { disposed = true; main.removeCallbacks(check); heading = null; removeEntry() }
+        fun dispose() {
+            disposed = true
+            main.removeCallbacks(hold); gesture.finish()
+            subtitleAction { subtitles.close(); false }
+            main.removeCallbacks(check); heading = null; removeEntry()
+        }
         fun removeEntry() { entry?.let { (it.parent as? ViewGroup)?.removeView(it) }; entry = null }
     }
     override fun onActivityResumed(activity: Activity) {
         val method=activity.javaClass.getMethod("dispatchTouchEvent", MotionEvent::class.java)
         if(hooked.add(method)) HookRuntime.install("HostSettingsEntry:${method.declaringClass.name}") {
-            module.trackHook("HostSettingsEntry:${method.declaringClass.name}",method).intercept { chain ->
-                val screen=chain.thisObject as Activity
-                if(pages.containsKey(screen) && touch(screen,chain.args[0] as MotionEvent)) true else chain.proceed()
+            module.trackHook("HostSettingsEntry:${method.declaringClass.name}", method, requiresConfiguration = false).intercept { chain ->
+                val screen = chain.thisObject as Activity
+                val page = pages[screen] ?: return@intercept chain.proceed()
+                // A subclass may call a separately hooked super.dispatchTouchEvent.
+                if (page.dispatching) return@intercept chain.proceed()
+                page.dispatching = true
+                try {
+                    if (page.touch(chain.args[0] as MotionEvent)) true else chain.proceed()
+                } finally { page.dispatching = false }
             }
         }
         pages.remove(activity)?.let { previous ->
@@ -230,7 +305,7 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
     }
     override fun onActivityPaused(activity: Activity) {
         pages.remove(activity)?.let { activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it);it.dispose() }
-        main.removeCallbacks(hold);target=null;opened=false
+        PageCleanupHook.layoutChanged()
         if(dialogActivity===activity) dialog?.dismiss()
     }
     override fun onActivityDestroyed(activity: Activity) = onActivityPaused(activity)

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nauji sąsajos elementai</string>
+    <string name="discovery_hint">Į integruotą sąrašą neįtraukti elementai čia rodomi, kai „TikTok“ juos įkelia.</string>
+    <string name="discovery_counts">Nauji %1$d · Iš viso %2$d · Paslėpti %3$d</string>
+    <string name="discovery_new">Naujas</string>
+    <string name="discovery_mark_seen">Pažymėti rezultatus kaip peržiūrėtus</string>
+    <string name="discovery_profile">Profilis</string>
+    <string name="discovery_side">Vaizdo įrašo šoninė juosta</string>
+    <string name="discovery_custom">Taip pat slepiama pagal pasirinktines bendrinimo taisykles</string>
+</resources>

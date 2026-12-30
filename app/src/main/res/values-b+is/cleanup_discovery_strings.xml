@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nýjar viðmótseiningar</string>
+    <string name="discovery_hint">Einingar sem vantar á innbyggða listann birtast hér þegar TikTok hleður þeim inn.</string>
+    <string name="discovery_counts">Nýjar %1$d · Alls %2$d · Faldar %3$d</string>
+    <string name="discovery_new">Ný</string>
+    <string name="discovery_mark_seen">Merkja niðurstöður sem skoðaðar</string>
+    <string name="discovery_profile">Prófíll</string>
+    <string name="discovery_side">Hliðarstika myndbands</string>
+    <string name="discovery_custom">Einnig falið með sérsniðnum deilingarreglum</string>
+</resources>

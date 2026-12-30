@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="offline_comment_download_title">下载时缓存评论原文与译文</string>
-    <string name="offline_comment_download_hint">离线视频下载完成时，联网获取评论分页、回复并提前翻译。本开关单独授权后台评论／翻译联网，即使播放设为仅本地；断网只读已有原文译文。按视频持久保留、不按LRU淘汰，失败不标完成。字幕尚未接入。 保存在宿主私有离线伴随目录，仅随手动清空全部离线视频清理；卸载或清应用数据仍可能删除。</string>
+    <string name="offline_comment_download_hint">离线视频下载完成时，联网获取评论分页、回复并提前翻译。本开关单独授权后台评论／翻译联网，即使播放设为仅本地；断网只读已有原文译文。按视频持久保留、不按LRU淘汰，失败不标完成。字幕文件由离线视频功能单独缓存，遵守“仅使用本地数据”设置。 保存在宿主私有离线伴随目录，仅随手动清空全部离线视频清理；卸载或清应用数据仍可能删除。</string>
     <string name="offline_comment_backfill_title">主动补齐已下载视频</string>
     <string name="offline_comment_backfill_hint">联网时扫描已有离线视频，补齐缺失评论与译文；需开启下载时缓存。</string>
     <string name="offline_comment_passive_title">打开旧离线视频时补齐</string>
     <string name="offline_comment_passive_hint">仅对旧下载：联网打开时补齐缺失评论／译文。新下载始终从下载完成回调处理。</string>
     <string name="offline_comment_cache_complete">评论原文与译文已缓存，可断网读取。</string>
     <string name="offline_comment_cache_incomplete">评论／译文尚未缓存完整，缺失译文需联网补齐；已有原文仍可离线读取。</string>
+    <string name="parallel_downloads_title">多线程下载与翻译</string>
+    <string name="parallel_downloads_scope">默认关闭。可并行处理离线视频、字幕、评论、媒体和评论区翻译。只加速已开启的功能。</string>
+    <string name="parallel_downloads_warning">开启后，短时间内会占用更多带宽，可能加快流量消耗、增加耗电和发热，导致播放卡顿。服务端也可能限流，引发重试，反而更慢。</string>
+    <string name="parallel_downloads_confirm">开启多线程加速？</string>
+    <string name="parallel_downloads_details">建议使用 Wi-Fi。视频最多分两组提交，实际传输速度由 TikTok 决定。字幕和评论原文各最多同时处理 3 项，评论媒体 2 项，离线翻译 4 项，评论区自动翻译 3 条。\n\n关闭后，已发出的请求会继续完成，Toki 各队列恢复逐项处理。导入配置后需手动重新开启。</string>
+    <string name="parallel_downloads_accept">确认开启</string>
 </resources>

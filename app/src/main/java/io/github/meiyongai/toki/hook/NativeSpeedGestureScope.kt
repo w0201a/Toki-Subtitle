@@ -19,6 +19,7 @@ internal class HoldSpeedSessions(private val capacity: Int = 16) {
         val owner = java.lang.ref.WeakReference(owner)
         val view = java.lang.ref.WeakReference(view)
         var cancelled = false
+        var delegate = java.lang.ref.WeakReference<Any>(null)
         var cleanup: AutoCloseable? = null
     }
     private val sessions = java.util.WeakHashMap<Any, Session>()
@@ -26,7 +27,7 @@ internal class HoldSpeedSessions(private val capacity: Int = 16) {
     fun begin(delegate: Any, owner: Any, view: Any): Session? {
         if (delegate !in sessions && sessions.size >= capacity) return null
         remove(delegate)
-        return Session(owner, view).also { sessions[delegate] = it }
+        return Session(owner, view).also { it.delegate = java.lang.ref.WeakReference(delegate); sessions[delegate] = it }
     }
     operator fun get(delegate: Any): Session? = sessions[delegate]
     fun forOwner(owner: Any): Session? = sessions.values.firstOrNull { it.owner.get() === owner }

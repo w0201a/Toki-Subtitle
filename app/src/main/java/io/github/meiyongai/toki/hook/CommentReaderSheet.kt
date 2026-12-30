@@ -13,6 +13,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import io.github.meiyongai.toki.subtitle.R
 import io.github.meiyongai.toki.subtitle.model.OfflineCommentPreferences
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import java.util.concurrent.Executors
@@ -91,13 +92,27 @@ internal object CommentReaderSheet {
         fun notify(text:String){feedback.text=text;feedback.visibility=View.VISIBLE}
         fun submit(command:CommentRepository.Command) {
             if(!valid()||account.isBlank())return
-            try{source.submitCommand(account,video,command);notify(if(command==CommentRepository.Command.Pause)"已提交暂停此视频" else "已加入公平队列，不插队")}
+            try {
+                source.submitCommand(account,video,command)
+                notify(when(command) {
+                    CommentRepository.Command.Pause -> "已提交暂停此视频"
+                    is CommentRepository.Command.Translate -> "已提交此条翻译"
+                    else -> "已加入公平队列，不插队"
+                })
+            }
             catch(e:Exception){notify("无法提交：${e.message}")}
         }
         fun explicit(command:CommentRepository.Command) {
-            if(!TranslationNetworkPolicy.capture().permitsNetwork()){notify("当前网络策略不允许联网，保留本地内容");return}
-            TokiDialogs.builder(context).setTitle("联网补齐缓存").setMessage("将使用网络和现有翻译服务，按全部视频轮流处理；不会只处理当前可见评论。")
-                .setPositiveButton("加入队列"){_,_->submit(command)}.setNegativeButton("取消",null).show()
+            val request = TranslationNetworkPolicy.capture()
+            if(!request.permitsNetwork()){notify("当前网络策略不允许联网，保留本地内容");return}
+            val single = command is CommentRepository.Command.Translate
+            val message = if (single) "仅提交所选评论。已暂停的视频会保持暂停，翻译失败后可长按这条评论重试。"
+                else "将使用网络和现有翻译服务，按全部视频轮流处理；不会只处理当前可见评论。"
+            TokiDialogs.builder(context).setTitle(if (single) "联网翻译此评论" else "联网补齐缓存").setMessage(message)
+                .setPositiveButton("加入队列") { _, _ ->
+                    if (request.permitsNetwork()) submit(command)
+                    else if (valid()) notify("当前网络策略不允许联网，保留本地内容")
+                }.setNegativeButton("取消",null).show()
         }
         lateinit var adapter:BaseAdapter
         var display=emptyList<OfflineCommentData.Row>()
@@ -141,6 +156,8 @@ internal object CommentReaderSheet {
                 cell.note.text=when{
                     r.sourceTruncated->"正文不完整，待修复"
                     !CommentRepository.needsTranslation(r)||mode==OfflineCommentData.Mode.ORIGINAL||!r.translation.isNullOrBlank()->""
+                    item?.status=="retry" && s.paused->"翻译失败 · 长按此条重试"
+                    item?.registered == false || s.phase=="local"->"暂无译文 · 保留原文"
                     item?.status=="running"->"翻译中"
                     item?.status=="retry"->"翻译失败，等待重试 · ${item.detail}"
                     else->"待翻译 · 原文保留"
@@ -148,15 +165,48 @@ internal object CommentReaderSheet {
                 cell.note.visibility=if(cell.note.text.isBlank())View.GONE else View.VISIBLE
                 val owner=r.id;val source=r.source
                 OfflineCommentMediaViews.bind(cell.media,context,s.snapshot,r,model.javaClass.classLoader?:context.classLoader,{valid()&&rowIndex.matches(owner,source)},
-                    status={asset->when(val m=s.mediaStates[asset.id]){null->if(s.mediaReady==s.mediaTotal)""else"媒体待下载";else->when(m.status){"running"->"媒体下载中";"retry"->"下载失败，等待重试";else->"媒体待下载"}}})
+                    status = { asset ->
+                        val media = s.mediaStates[asset.id]
+                        when {
+                            media == null -> if (s.mediaReady == s.mediaTotal) "" else "媒体待下载"
+                            !media.registered -> "本地暂无媒体"
+                            media.status == "running" -> "媒体下载中"
+                            media.status == "retry" -> "下载失败，等待重试"
+                            else -> "媒体待下载"
+                        }
+                    })
                 val thread=if(reply)emptyList()else rowIndex.replies(r.id)
                 cell.replies.visibility=if(!reply&&thread.size>2)View.VISIBLE else View.GONE
                 cell.replies.text=if(r.id in expanded)"收起回复 · 已缓存 ${thread.size} 条" else "展开其余 ${thread.size-2} 条已缓存回复"
                 cell.replies.setOnClickListener{if(!expanded.add(r.id))expanded.remove(r.id);rebuild()}
-                cell.outer.setOnLongClickListener{
-                    TokiDialogs.builder(context).setItems(arrayOf("在线翻译此评论（排队）","复制原文")){_,which->if(which==0)explicit(CommentRepository.Command.Translate(r.id))else{
-                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText("comment",r.source));notify("已复制原文")}}
-                        .show();true
+                cell.outer.setOnLongClickListener {
+                    val actions = mutableListOf<Pair<String, () -> Unit>>()
+                    if (r.source.isNotBlank()) {
+                        if (item != null && item.status != "running") {
+                            actions += "在线翻译此评论（排队）" to { explicit(CommentRepository.Command.Translate(r.id)); Unit }
+                        }
+                        actions += "复制原文" to {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("comment", r.source))
+                            notify("已复制原文")
+                            Unit
+                        }
+                    }
+                    val stickers = r.stickers()
+                    stickers.forEachIndexed { i, asset ->
+                        val label = context.getString(R.string.sticker_export) + if (stickers.size > 1) " " + (i + 1) else ""
+                        actions += label to {
+                            OfflineCommentMediaViews.saveSticker(context, s.snapshot, asset,
+                                model.javaClass.classLoader ?: context.classLoader) {
+                                valid() && rowIndex.byId[owner]?.let { it.source == source && asset in it.media } == true
+                            }
+                        }
+                    }
+                    if (actions.isEmpty()) return@setOnLongClickListener false
+                    TokiDialogs.builder(context).setItems(actions.map { it.first }.toTypedArray()) { _, which ->
+                        if (valid() && rowIndex.matches(owner, source)) actions[which].second()
+                    }.show()
+                    true
                 }
                 return cell.outer
             }
@@ -166,11 +216,11 @@ internal object CommentReaderSheet {
             val b=button(name);modeButtons[value]=b;tabs.addView(b,LinearLayout.LayoutParams(0,dp(48),1f));b.setOnClickListener{mode=value;modeButtons.forEach{(m,view)->view.setTextColor(if(m==mode)accent else secondary)};adapter.notifyDataSetChanged()}
         };modeButtons.forEach{(m,b)->b.setTextColor(if(m==mode)accent else secondary)}
         fun render(s:CommentRepository.VideoState){state=s;rowIndex=CommentReaderIndex(s.snapshot.rows);rebuild()
-            val phase=when(s.phase){"ready"->"已准备好";"partial"->"部分完成";"running"->"处理中";"retry"->"等待重试";"paused"->"已暂停";else->"排队中"}
+            val phase=when(s.phase){"local"->"仅本地浏览";"ready"->"已准备好";"partial"->"部分完成";"running"->"处理中";"retry"->"等待重试";"paused"->"已暂停";else->"排队中"}
             val roots=rowIndex.roots.size;val replies=s.snapshot.rows.size-roots
             val limits=OfflineCommentLimitOverrides.quotas(app,account,video)
             summary.text="主评论 $roots/${limits.comments} · 回复 $replies/${limits.replies} · 每串 ${limits.perThread}\n译文 ${s.translated}/${s.translatable} · 媒体 ${s.mediaReady}/${s.mediaTotal} · $phase"
-            footer.text=when{shown<roots->"继续下滑，读取更多本地评论";s.phase=="ready"->"已显示当前范围内的本地缓存";s.phase=="partial"->"本地已读完 · ${coverageExplanation(s.reason)}";else->"本地已读完 · 后台进度更新后自动显示"}
+            footer.text=when{shown<roots->"继续下滑，读取更多本地评论";s.phase=="local"->"未加入下载队列。可在菜单选择「联网补齐此视频」";s.phase=="ready"->"已显示当前范围内的本地缓存";s.phase=="partial"->"本地已读完 · ${coverageExplanation(s.reason)}";else->"本地已读完 · 后台进度更新后自动显示"}
         }
         lateinit var refresh:()->Unit
         refresh={if(valid()&&account.isNotBlank()){dirty=true;if(!reading){reading=true;dirty=false;worker.execute{val result=runCatching{source.readVideo(account,video)};main.post{
@@ -183,7 +233,7 @@ internal object CommentReaderSheet {
             TokiDialogs.builder(context).setItems(arrayOf("缓存详情","联网补齐此视频（排队）",if(state?.paused==true)"继续此视频"else"暂停此视频","重试失败项","设置数量上限")){_,which->
                 when(which){
                     0->{val s=state;val q=if(account.isBlank())null else OfflineCommentLimitOverrides.quotas(app,account,video)
-                        TokiDialogs.builder(context).setTitle("缓存详情").setMessage("磁盘保存：${s?.storedRoots?:0} 条主评论、${s?.storedReplies?:0} 条回复\n当前范围：${q?.comments?:0} 主评论 / ${q?.replies?:0} 回复 / 每串 ${q?.perThread?:0}\n平台报告：${s?.snapshot?.total?:0}（不作为完成分母）\n结束原因：${s?.let{coverageExplanation(it.reason)}?:"读取中"}\n迁移异常页：${s?.migrationErrors?:0}\n长按评论可复制或提交翻译。\n此处的展开、滚动和模式切换均不联网。")
+                        TokiDialogs.builder(context).setTitle("缓存详情").setMessage("磁盘保存：${s?.storedRoots?:0} 条主评论、${s?.storedReplies?:0} 条回复\n当前范围：${q?.comments?:0} 主评论 / ${q?.replies?:0} 回复 / 每串 ${q?.perThread?:0}\n平台报告：${s?.snapshot?.total?:0}（不作为完成分母）\n结束原因：${s?.let{coverageExplanation(it.reason)}?:"读取中"}\n迁移异常页：${s?.migrationErrors?:0}\n长按评论可复制、提交翻译或保存已缓存贴纸。\n此处的展开、滚动和模式切换均不联网。")
                             .setPositiveButton("知道了",null).show()}
                     1->explicit(CommentRepository.Command.Prepare)
                     2->if(state?.paused==true)explicit(CommentRepository.Command.Resume)else submit(CommentRepository.Command.Pause)

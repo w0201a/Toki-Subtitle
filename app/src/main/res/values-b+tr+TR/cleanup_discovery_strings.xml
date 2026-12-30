@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Yeni arayüz öğeleri</string>
+    <string name="discovery_hint">Yerleşik listede bulunmayan öğeler TikTok tarafından yüklendikten sonra burada görünür.</string>
+    <string name="discovery_counts">Yeni %1$d · Toplam %2$d · Gizli %3$d</string>
+    <string name="discovery_new">Yeni</string>
+    <string name="discovery_mark_seen">Sonuçları görüldü olarak işaretle</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Video kenar çubuğu</string>
+    <string name="discovery_custom">Özel paylaşım kuralları da bu öğeyi gizliyor</string>
+</resources>

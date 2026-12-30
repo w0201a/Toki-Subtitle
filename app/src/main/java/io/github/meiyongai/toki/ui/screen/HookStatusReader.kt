@@ -13,6 +13,7 @@ internal fun readHookSessions(source: Bundle): List<HookProcessReport> = source.
     val features = requireNotNull(session.diagnosticValue<Bundle>("features")) { "诊断会话缺少功能集合：$process" }
     HookProcessReport(
         process = process,
+        buildMessage = moduleBuildMessage(source, process),
         updated = requireNotNull(session.diagnosticValue<Long>("updated")) { "诊断会话缺少报告时间：$process" },
         reports = features.keySet().associateWith { id ->
             val feature = requireNotNull(features.diagnosticValue<Bundle>(id)) { "功能诊断不是 Bundle：$id" }

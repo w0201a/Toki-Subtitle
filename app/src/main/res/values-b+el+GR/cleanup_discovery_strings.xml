@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Νέα στοιχεία διεπαφής</string>
+    <string name="discovery_hint">Τα στοιχεία εκτός της ενσωματωμένης λίστας εμφανίζονται εδώ μόλις τα φορτώσει το TikTok.</string>
+    <string name="discovery_counts">Νέα %1$d · Σύνολο %2$d · Κρυφά %3$d</string>
+    <string name="discovery_new">Νέο</string>
+    <string name="discovery_mark_seen">Σήμανση αποτελεσμάτων ως προβληθέντων</string>
+    <string name="discovery_profile">Προφίλ</string>
+    <string name="discovery_side">Πλαϊνή γραμμή βίντεο</string>
+    <string name="discovery_custom">Αποκρύπτεται και από τους προσαρμοσμένους κανόνες κοινοποίησης</string>
+</resources>

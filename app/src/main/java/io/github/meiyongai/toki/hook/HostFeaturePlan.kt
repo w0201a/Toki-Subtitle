@@ -96,8 +96,19 @@ internal class HostFeaturePlan(private val startup: ConfigSnapshot?) {
         }
 
         fun enabled(feature: String, snapshot: ConfigSnapshot): Boolean = when (feature) {
+            "DanmakuEntranceHook", "QuickCommentCleanupHook", "TemplateCleanupHook" ->
+                snapshot.boolean(io.github.meiyongai.toki.subtitle.model.LayoutGroup.SIDE.opacityEnabledKey) ||
+                    ConfigSchema.featureSwitches.getValue(feature).any { snapshot.boolean(it) }
+            "LayoutCleanupHook", "SharePanelCleanupHook", "PageCleanupHook" ->
+                snapshot.boolean(CleanupDiscovery.ENABLED) || DiscoverySelection.requires(feature, snapshot) ||
+                    ConfigSchema.featureSwitches.getValue(feature).any { snapshot.boolean(it) }
+            // Offline originals need the timeline and renderer even without translation or styling.
+            // Keep the offline switch owned exclusively by OfflineVideoHook.
+            "VideoTranslateHook" -> snapshot.boolean(OfflineVideoHook.KEY) ||
+                ConfigSchema.featureSwitches.getValue(feature).any { snapshot.boolean(it) }
             "ProgressBarHook" -> snapshot.boolean("always_show_progress_bar") || snapshot.boolean("clean_mode_on_play")
-            else -> ConfigSchema.featureSwitches.getValue(feature).any { snapshot.boolean(it) }
+            // Diagnostics can ask about a subordinate hook without a dedicated settings switch.
+            else -> ConfigSchema.featureSwitches[feature]?.any { snapshot.boolean(it) } == true
         }
 
         private fun value(snapshot: ConfigSnapshot, key: String): Any? =

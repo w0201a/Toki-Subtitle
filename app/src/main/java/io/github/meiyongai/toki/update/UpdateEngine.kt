@@ -2,6 +2,8 @@ package io.github.meiyongai.toki.subtitle.update
 
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.Collections
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class UpdateState(
@@ -26,7 +28,7 @@ internal sealed interface UpdateResult {
 
 /** Standalone app only. No alarms, background services, host hooks, package installs, or feature-setting writes. */
 internal class UpdateEngine(
-    private val installed: ReleaseVersion,
+    val installed: ReleaseVersion,
     private val store: UpdateStateStore,
     private val source: ReleaseSource,
     private val now: () -> Long = System::currentTimeMillis,
@@ -37,6 +39,7 @@ internal class UpdateEngine(
     /** First foreground check once, then at most once per calendar-month interval; manual explicitly bypasses it. */
     fun check(manual: Boolean): UpdateResult {
         if (!checking.compareAndSet(false, true)) return UpdateResult.Busy
+        val request = Any()
         try {
             synchronized(stateLock) {
                 val state = store.read()
@@ -49,11 +52,18 @@ internal class UpdateEngine(
                 }
                 // Reserve before networking, including failures. Restarting the app cannot retry-spam GitHub.
                 store.write(state.copy(nextAutomaticAt = nextMonth(now())))
+                latestRequest[stateLock] = request
             }
             val release = source.latest()
             synchronized(stateLock) {
+                // Recreating the home screen may start a manual check on a second engine.
+                // Never let the previous response overwrite that newer decision.
+                if (latestRequest[stateLock] !== request) return UpdateResult.Busy
                 val state = store.read()
-                if (release == null || release.version <= installed) return UpdateResult.UpToDate
+                if (release == null || release.version <= installed) {
+                    if (state.pending != null) store.write(state.copy(pending = null))
+                    return UpdateResult.UpToDate
+                }
                 store.write(state.copy(pending = release))
                 if (!manual && state.notified != null && release.version <= state.notified) return UpdateResult.NotDue
                 return UpdateResult.Available(release)
@@ -67,7 +77,7 @@ internal class UpdateEngine(
     fun claimNotice(release: AppRelease, manual: Boolean): Boolean = synchronized(stateLock) {
         try {
             val state = store.read()
-            if (release.version <= installed || (!manual && state.notified != null && release.version <= state.notified)) return false
+            if (state.pending != release || release.version <= installed || (!manual && state.notified != null && release.version <= state.notified)) return false
             val highest = maxOf(release.version, state.notified ?: release.version)
             store.write(state.copy(notified = highest))
             true
@@ -75,6 +85,8 @@ internal class UpdateEngine(
     }
 
     companion object {
+        private val latestRequest = Collections.synchronizedMap(WeakHashMap<Any, Any>())
+
         fun nextMonth(time: Long): Long = Instant.ofEpochMilli(time).atZone(ZoneOffset.UTC).plusMonths(1).toInstant().toEpochMilli()
     }
 }

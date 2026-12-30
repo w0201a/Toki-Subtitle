@@ -41,4 +41,58 @@ class SubtitleDisplayControllerTest {
         assertEquals("fresh native",c.progress("v",1,false,null).text)
         assertEquals("native",c.frame().source)
     }
+
+    @Test fun advancingRendererReleasesOnlyTheMatchingTimedLineBeforeTheNextTick() {
+        val c = SubtitleDisplayController()
+        val first = CaptionTimeline.Cue(0, 1000, "first")
+        c.select("v", 2, "t")
+        c.native("v", 2, "first", true)
+        c.progress("v", 2, true, first)
+        assertEquals("first", c.native("neighbour", 2, "", false).text)
+        assertEquals("", c.native("v", 2, "", false).text)
+        assertEquals("", c.progress("v", 2, true, first.copy()).text)
+        assertEquals("second", c.native("v", 2, "second", true).text)
+        assertEquals("second", c.progress("v", 2, true, first).text)
+        assertEquals("", c.progress("v", 2, true, null).text)
+        assertEquals("", c.native("v", 2, "late", true).text)
+        assertEquals("first", c.progress("v", 2, true, CaptionTimeline.Cue(2000, 3000, "first")).text)
+    }
+
+    @Test fun differentlyWrappedNativeEndDoesNotLeaveThePreviousTimedCueOnScreen() {
+        val cue = CaptionTimeline.Cue(1000, 2000, "one two")
+        for (source in listOf("one\ntwo", "one  two", " one two ", "one\u00a0two", "one\r\ntwo")) {
+            val c = SubtitleDisplayController()
+            c.select("v", 1, "track")
+            c.native("v", 1, source, true)
+            c.progress("v", 1, true, cue)
+            assertEquals("", c.native("v", 1, "", false).text)
+            assertEquals("", c.progress("v", 1, true, cue.copy()).text)
+            assertEquals("three", c.native("v", 1, "three", true).text)
+            assertEquals("three", c.progress("v", 1, true, cue).text)
+            assertEquals("", c.progress("v", 1, true, null).text)
+            assertEquals("one two", c.progress("v", 1, true, cue.copy(startMs = 4000, endMs = 5000)).text)
+        }
+    }
+
+    @Test fun formatOnlyRefreshPreservesTimedTextButDirectAdvanceUsesNewNativeText() {
+        val c = SubtitleDisplayController()
+        val cue = CaptionTimeline.Cue(100, 800, "one\ntwo")
+        c.select("v", 1, "track")
+        c.native("v", 1, "one two", true)
+        c.progress("v", 1, true, cue)
+        val same = c.native("v", 1, " one\u00a0two ", true)
+        assertEquals("timeline", same.source)
+        assertEquals(cue.text, same.text)
+        assertEquals("next\nline", c.native("v", 1, "next\nline", true).text)
+        assertEquals("next\nline", c.progress("v", 1, true, cue).text)
+    }
+
+    @Test fun endingADifferentLineCannotClearOrReplaceTheTimedLine() {
+        val c = SubtitleDisplayController()
+        c.select("v", 1, "track")
+        c.native("v", 1, "one two!", true)
+        c.progress("v", 1, true, CaptionTimeline.Cue(100, 800, "one two"))
+        assertEquals("one two", c.native("v", 1, "", false).text)
+        assertEquals("timeline", c.native("v", 1, "other", true).source)
+    }
 }

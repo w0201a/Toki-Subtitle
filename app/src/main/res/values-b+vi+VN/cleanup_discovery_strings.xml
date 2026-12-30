@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Mục mới trên giao diện</string>
+    <string name="discovery_hint">Các mục ngoài danh sách có sẵn sẽ xuất hiện ở đây sau khi TikTok tải xong.</string>
+    <string name="discovery_counts">Mới %1$d · Tổng %2$d · Đã ẩn %3$d</string>
+    <string name="discovery_new">Mới</string>
+    <string name="discovery_mark_seen">Đánh dấu kết quả là đã xem</string>
+    <string name="discovery_profile">Hồ sơ</string>
+    <string name="discovery_side">Thanh bên video</string>
+    <string name="discovery_custom">Quy tắc chia sẻ tùy chỉnh cũng ẩn mục này</string>
+</resources>

@@ -32,7 +32,8 @@ class ConfigSnapshot(values: Map<String, Any>, val revision: Long = 0, val impor
      * @return 至少一个主功能开启时为 true。
      * Callers: TokiModule.onModuleLoaded。
      */
-    fun hasEnabledFeatures(): Boolean = ConfigSchema.featureSwitches.values.any { switches ->
+    fun hasEnabledFeatures(): Boolean = boolean("cleanup_discovery_enabled") ||
+        !string("cleanup_hidden_entries").isNullOrBlank() || ConfigSchema.featureSwitches.values.any { switches ->
         switches.any { it != "clean_mode_show_progress_bar" && boolean(it) }
     }
 

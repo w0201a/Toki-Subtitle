@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Novi elementi vmesnika</string>
+    <string name="discovery_hint">Elementi, ki jih ni na vgrajenem seznamu, se prikažejo tukaj, ko jih TikTok naloži.</string>
+    <string name="discovery_counts">Novi %1$d · Skupaj %2$d · Skriti %3$d</string>
+    <string name="discovery_new">Novo</string>
+    <string name="discovery_mark_seen">Označi rezultate kot ogledane</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Stranska vrstica videoposnetka</string>
+    <string name="discovery_custom">Skrito tudi zaradi pravil deljenja po meri</string>
+</resources>

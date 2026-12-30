@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Item antarmuka anyar</string>
+    <string name="discovery_hint">Item sing ora ana ing dhaptar gawan bakal katon ing kéné sawisé dimuat TikTok.</string>
+    <string name="discovery_counts">Anyar %1$d · Gunggung %2$d · Didhelikaké %3$d</string>
+    <string name="discovery_new">Anyar</string>
+    <string name="discovery_mark_seen">Tandhani asil minangka wis dideleng</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Panel sisih vidéo</string>
+    <string name="discovery_custom">Aturan enggo bareng sing kokatur uga ndhelikaké item iki</string>
+</resources>

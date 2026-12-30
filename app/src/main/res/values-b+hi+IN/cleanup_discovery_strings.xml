@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">इंटरफ़ेस के नए आइटम</string>
+    <string name="discovery_hint">पहले से मौजूद सूची में शामिल न होने वाले आइटम TikTok में लोड होने के बाद यहाँ दिखते हैं।</string>
+    <string name="discovery_counts">नए %1$d · कुल %2$d · छिपे हुए %3$d</string>
+    <string name="discovery_new">नया</string>
+    <string name="discovery_mark_seen">नतीजों को देखा हुआ मार्क करें</string>
+    <string name="discovery_profile">प्रोफ़ाइल</string>
+    <string name="discovery_side">वीडियो का साइडबार</string>
+    <string name="discovery_custom">शेयर करने के कस्टम नियम भी इस आइटम को छिपाते हैं</string>
+</resources>

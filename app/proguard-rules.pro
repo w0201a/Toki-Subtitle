@@ -14,3 +14,7 @@
 # The private facade is implemented using Proxy; keep method names and interface
 # boundaries across both class loaders, without retaining unrelated UI libraries.
 -keep class io.github.meiyongai.toki.privateapi.** { *; }
+
+# Shizuku instantiates this Binder in a short-lived process by class name.
+-keep class io.github.meiyongai.toki.subtitle.ui.TikTokStopService { *; }
+-keep class toki.ITikTokStopService** { *; }

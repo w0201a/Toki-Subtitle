@@ -33,10 +33,14 @@ internal object TemplateCleanupHook {
         }
         val roots = TemplateRootBindings(HostViewVisibility.gate, ::current, { error ->
             HookRuntime.event(FEATURE, "模板根重新核对失败，保留原界面；type=" + error.javaClass.simpleName)
-        })
+        }, opacity = HostLayoutOpacity.acquire(module, FEATURE))
+        fun wantsOpacity(): Boolean {
+            val plan = LayoutOpacityPlan.from(config)
+            return (TemplateAnchorPolicy.controls + LayoutElement.VIDEO_TEMPLATE).any { plan.factor(it.group, it) < 1f }
+        }
         fun recordEvidence(failed: Boolean = false, deferred: Boolean = false) {
             val counts = roots.statistics()
-            val desired = config?.let { TemplateAnchorPolicy.enabled(it).isNotEmpty() }
+            val desired = config?.let { TemplateAnchorPolicy.enabled(it).isNotEmpty() || wantsOpacity() }
             val outcome = when {
                 failed || deferred -> ExecutionEvidence.Outcome.PARTIAL
                 config == null -> ExecutionEvidence.Outcome.CONFIG_MISSING
@@ -78,7 +82,7 @@ internal object TemplateCleanupHook {
         fun configure() {
             if (closed.get() || !HookRuntime.scope(FEATURE).active) return
             val requested = TemplateAnchorPolicy.enabled(config)
-            val desired = requested.isNotEmpty()
+            val desired = requested.isNotEmpty() || wantsOpacity()
             roots.configure(if (ready) requested else emptySet())
             HookRuntime.state(FEATURE, when {
                 desired && !checked -> "正在核验页面组件"

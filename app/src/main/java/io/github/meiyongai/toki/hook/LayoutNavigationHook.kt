@@ -51,12 +51,18 @@ internal object LayoutNavigationHook {
         var hidden: Set<LayoutElement> = emptySet()
 
         fun destination(pager: View, owner: Any, requested: Int): Int {
-            if (hidden.isEmpty()) return requested
             val adapter = contract.adapter.invoke(pager) ?: return requested
             val count = contract.count.invoke(adapter) as Int
+            if (count !in 1..128) return requested
             val tags = (0 until count).map { contract.tag.invoke(owner, it, false) as String? }
+            tags.forEach { tag ->
+                if (!tag.isNullOrBlank() && LayoutElement.navigation(LayoutGroup.TOP, tag) == null) {
+                    CleanupDiscovery.unknown(FEATURE, "top", tag)
+                }
+            }
+            if (hidden.isEmpty() && !DiscoverySelection.has("top")) return requested
             return LayoutPageSelection.target(tags, contract.current.invoke(pager) as Int, requested) { tag ->
-                LayoutElement.navigation(LayoutGroup.TOP, tag) in hidden
+                LayoutCleanupPolicy.hiddenTab(tag, hidden, DiscoverySelection::selected)
             }
         }
 
@@ -92,7 +98,8 @@ internal object LayoutNavigationHook {
                 it.group == LayoutGroup.TOP && snapshot?.boolean(it.key) == true
             }.toSet()
             pagers.keys.toList().forEach(::refresh)
-            if (snapshot != null) HookRuntime.appliedConfiguration(FEATURE, snapshot, hidden.isNotEmpty())
+            if (snapshot != null) HookRuntime.appliedConfiguration(FEATURE, snapshot,
+                hidden.isNotEmpty() || DiscoverySelection.has("top"))
         }
         module.trackHook(FEATURE, contract.pager, requiresConfiguration = false).intercept { chain ->
             val result = chain.proceed()

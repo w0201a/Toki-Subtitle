@@ -17,6 +17,15 @@ internal object ManualCommentTranslateHook {
     const val KEY = "comment_manual_translate_enabled"
     private const val FEATURE = "ManualCommentTranslateHook"
 
+    @Volatile private var translateAction: ((Activity, String, () -> Unit) -> Unit)? = null
+
+    fun mixedAction(comment: Any, activity: Activity, nativeMenu: () -> Unit): (() -> Unit)? {
+        val action = translateAction ?: return null
+        if (!ConfigClient.getBoolean(KEY)) return null
+        val source = runCatching { sourceText(comment, textGetter(comment.javaClass)) }.getOrNull() ?: return null
+        return { if (translateAction === action) action(activity, source, nativeMenu) }
+    }
+
     internal fun textGetter(comment: Class<*>): Method = comment.getMethod("getText").apply {
         check(returnType == String::class.java && parameterCount == 0 && !Modifier.isStatic(modifiers)); isAccessible = true
     }
@@ -38,8 +47,26 @@ internal object ManualCommentTranslateHook {
         val transport = NativeSubtitleTranslator.transport(loader)
         val main = Handler(Looper.getMainLooper())
         val dialogs = WeakHashMap<Activity, AlertDialog>()
+        fun showTranslation(activity: Activity, source: String, nativeMenu: () -> Unit) {
+            if (activity.isFinishing || activity.isDestroyed || !ConfigClient.isReady || !ConfigClient.getBoolean(KEY)) return
+            dialogs.remove(activity)?.dismiss()
+            val remote = TranslationNetworkPolicy.capture()
+            if (!remote.permitsNetwork()) {
+                TranslationNetworkPolicy.showMissingTranslation()
+                return
+            }
+            val guarded: (String, (String?) -> Unit) -> AutoCloseable = { text, done ->
+                if (remote.permitsNetwork()) transport(text) { done(if (remote.permitsNetwork()) it else null) }
+                else { done(null); AutoCloseable { } }
+            }
+            dialogs[activity] = ManualCommentDialog.show(activity, source, guarded, nativeMenu) { closed ->
+                if (dialogs[activity] === closed) dialogs.remove(activity)
+            }
+        }
+        translateAction = ::showTranslation
         fun closeDialogs() { dialogs.values.toList().forEach { it.dismiss() }; dialogs.clear() }
         HookRuntime.onDispose(FEATURE) {
+            translateAction = null
             if (Looper.myLooper() == main.looper) closeDialogs() else main.post { closeDialogs() }
         }
         HookRuntime.subscribe(FEATURE) { snapshot ->
@@ -76,23 +103,7 @@ internal object ManualCommentTranslateHook {
             val choose = TokiDialogs.builder(context).setTitle(context.getString(R.string.manual_comment_menu_title))
                 .setItems(arrayOf(context.getString(R.string.manual_comment_translate),
                     context.getString(R.string.manual_comment_native_actions))) { _, index ->
-                    if (index == 1) nativeMenu() else if (!activity.isFinishing && !activity.isDestroyed &&
-                        ConfigClient.isReady && ConfigClient.getBoolean(KEY)) {
-                        dialogs.remove(activity)?.dismiss()
-                        val remote = TranslationNetworkPolicy.capture()
-                        if (!remote.permitsNetwork()) {
-                            TranslationNetworkPolicy.showMissingTranslation()
-                            return@setItems
-                        }
-                        val guarded: (String, (String?) -> Unit) -> AutoCloseable = { text, done ->
-                            if (remote.permitsNetwork()) transport(text) { done(if (remote.permitsNetwork()) it else null) }
-                            else { done(null); AutoCloseable { } }
-                        }
-                        val result = ManualCommentDialog.show(activity, source, guarded, ::nativeMenu) { closed ->
-                            if (dialogs[activity] === closed) dialogs.remove(activity)
-                        }
-                        dialogs[activity] = result
-                    }
+                    if (index == 1) nativeMenu() else showTranslation(activity, source, ::nativeMenu)
                 }.create()
             dialogs[activity] = choose
             choose.setOnDismissListener { if (dialogs[activity] === choose) dialogs.remove(activity) }

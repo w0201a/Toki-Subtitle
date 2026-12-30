@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Novos elementos da interface</string>
+    <string name="discovery_hint">Os elementos que não constam da lista integrada aparecem aqui quando o TikTok os carrega.</string>
+    <string name="discovery_counts">Novos %1$d · Total %2$d · Ocultos %3$d</string>
+    <string name="discovery_new">Novo</string>
+    <string name="discovery_mark_seen">Marcar resultados como vistos</string>
+    <string name="discovery_profile">Perfil</string>
+    <string name="discovery_side">Barra lateral do vídeo</string>
+    <string name="discovery_custom">Também ocultado pelas regras de partilha personalizadas</string>
+</resources>

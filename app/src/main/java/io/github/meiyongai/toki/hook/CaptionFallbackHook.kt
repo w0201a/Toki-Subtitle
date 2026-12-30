@@ -116,14 +116,16 @@ internal object CaptionFallbackHook {
             val load = active && hasTrack(contract, model, chosen)
             val wasSkipped = original?.let { contract.skipLoading.getBoolean(it) } ?: false
             val wasEnabled = original?.let { contract.enabled.getBoolean(it) } ?: false
-            NativeSubtitleTranslator.noteTrack(aidText(contract, aweme), tracksOf(contract, model)
-                .firstOrNull { contract.itemSubId.getInt(it) == chosen }?.let { contract.itemCode.get(it) as? String })
-            val selectedLocation=tracksOf(contract, model).firstOrNull { contract.itemSubId.getInt(it) == chosen }?.let {
-                (contract.itemUrl.get(it) as? String)?.takeIf(String::isNotBlank)
-                    ?: (contract.itemUrls.get(it) as? List<*>)?.filterIsInstance<String>()?.firstOrNull(String::isNotBlank)
+            val video = aidText(contract, aweme)
+            if (aweme != null) NativeSubtitleTranslator.noteCaptionsEnabled(video, captionsEnabled(contract, aweme))
+            val item = selectedTrack(contract, model, chosen)
+            if (video.isNotBlank() && item != null) {
+                NativeSubtitleTranslator.noteTrack(video, contract.itemCode.get(item) as? String)
+                val location = (contract.itemUrl.get(item) as? String)?.takeIf(String::isNotBlank)
+                    ?: (contract.itemUrls.get(item) as? List<*>)?.filterIsInstance<String>()?.firstOrNull(String::isNotBlank)
+                if (location != null) CaptionPrefetch.note(video, location)
+                else if (contract.itemRealtime.get(item) == true) CaptionPrefetch.noteRealtime(video, chosen)
             }
-            // A transient/offline model without URL is not evidence to discard an already persisted valid track.
-            if(!selectedLocation.isNullOrBlank())CaptionPrefetch.note(aidText(contract, aweme),selectedLocation)
             explainOnce(contract, aweme, reported, "${method.declaringClass.simpleName}.${method.name}",
                 "chosen=$chosen active=$active enabled=$wasEnabled skipLoading=$wasSkipped load=$load", model)
             if (!active || model == null || (chosen == reported && (!load || (!wasSkipped && wasEnabled)))) original
@@ -165,7 +167,8 @@ internal object CaptionFallbackHook {
                 val model = modelOf(contract, aweme)
                 val target = "zh-Hans"
                 val hasTranslation = tracksOf(contract, model).any {
-                    contract.itemCode.get(it) == target && usable(contract, it)
+                    contract.itemSubId.getInt(it) != -1 &&
+                        CaptionFallbackPolicy.sameLanguage(contract.itemCode.get(it) as? String, target) && usable(contract, it)
                 }
                 if (active(contract, aweme) &&
                     originalTrackId(contract, model) != null && !hasTranslation) {
@@ -181,11 +184,8 @@ internal object CaptionFallbackHook {
 
     private fun decide(contract: Contract, aweme: Any?, selected: Int, model: Any?): Int {
         if (!active(contract, aweme)) return selected
-        val items = tracksOf(contract, model)
-        val selectedItem = items.firstOrNull { contract.itemSubId.getInt(it) == selected }
         // 实时轨不要求文件地址；宿主在其他通道提供数据时必须保持选择。
-        val usable = selectedItem?.let { usable(contract, it) } ?: false
-        return CaptionFallbackPolicy.choose(selected, originalTrackId(contract, model), usable)
+        return CaptionFallbackPolicy.choose(selected, originalTrackId(contract, model), hasTrack(contract, model, selected))
     }
 
     private fun active(contract: Contract, aweme: Any?): Boolean = aweme != null &&
@@ -207,8 +207,11 @@ internal object CaptionFallbackHook {
     private fun tracksOf(contract: Contract, model: Any?): List<Any> =
         (model?.let { contract.tracks.get(it) } as? List<*>)?.filterNotNull().orEmpty()
 
-    private fun hasTrack(contract: Contract, model: Any?, id: Int): Boolean = id != -1 &&
-        tracksOf(contract, model).any { contract.itemSubId.getInt(it) == id && usable(contract, it) }
+    private fun selectedTrack(contract: Contract, model: Any?, id: Int): Any? =
+        if (id == -1) null else tracksOf(contract, model).firstOrNull { contract.itemSubId.getInt(it) == id && usable(contract, it) }
+
+    private fun hasTrack(contract: Contract, model: Any?, id: Int): Boolean =
+        selectedTrack(contract, model, id) != null
 
     private fun usable(contract: Contract, item: Any): Boolean =
         !(contract.itemUrl.get(item) as? String).isNullOrBlank() ||
@@ -221,11 +224,10 @@ internal object CaptionFallbackHook {
         val language = contract.originalLanguage.get(model) ?: return null
         val tracks = tracksOf(contract, model).filter { usable(contract, it) && contract.itemSubId.getInt(it) != -1 }
         if (tracks.isEmpty()) return null
-        val identity = contract.languageId.getLong(language)
-        tracks.firstOrNull { contract.itemLanguageId.getLong(it) == identity }
-            ?.let { return contract.itemSubId.getInt(it) }
-        val code = contract.languageCode.get(language) as? String ?: return null
-        return tracks.firstOrNull { code == contract.itemCode.get(it) }?.let { contract.itemSubId.getInt(it) }
+        return CaptionFallbackPolicy.original(tracks, contract.languageId.getLong(language),
+            contract.languageCode.get(language) as? String,
+            { contract.itemLanguageId.getLong(it) }, { contract.itemCode.get(it) as? String })
+            ?.let { contract.itemSubId.getInt(it) }
     }
 
     /** 每个视频只记录一次完整判定输入，用于定位宿主为何给出空字幕。 */

@@ -109,4 +109,46 @@ class CachedCommentTranslationSessionTest {
         assertTrue(late.apply(request).boolean(key))
         assertFalse(late.apply(request).boolean(OfflineVideoHook.KEY))
     }
+
+    @Test fun partialEitherWayAndUnchangedResultsAdvanceExactlyOnceWithoutSaving() {
+        for (parts in listOf(listOf("start", null), listOf(null, "end"), listOf(null, null), listOf("same"))) {
+            val host = Host()
+            val source = if (parts.size == 1) "same" else "a".repeat(750)
+            assertTrue(host.session.start(row(source), "zh-hans", host.transport))
+            host.clock.advance()
+            parts.forEachIndexed { i, text ->
+                host.requests[i].second(text)
+                host.clock.advance(700)
+            }
+            val terminal = host.states.single { !it.busy }
+            assertNull(terminal.cacheableTranslation)
+            assertEquals(parts.count { it == null }, terminal.failed)
+            assertTrue(host.stored.isEmpty())
+            assertFalse(host.session.busy)
+            assertTrue(host.session.start(row("fresh", "next"), "zh-hans", host.transport))
+            host.clock.advance()
+            host.requests.last().second("after")
+            host.clock.advance(800)
+            assertEquals(2, host.states.count { !it.busy })
+            assertEquals(listOf("zh-hans:after"), host.stored)
+            host.session.close()
+        }
+    }
+
+    @Test fun timeoutAfterPartialPreviewDoesNotBlockNextRowOrAcceptLateText() {
+        val host = Host()
+        assertTrue(host.session.start(row("a".repeat(750)), "ja", host.transport))
+        host.clock.advance()
+        host.requests[0].second("first")
+        host.clock.advance(7000)
+        assertEquals(1, host.states.single { !it.busy }.failed)
+        assertTrue(host.session.start(row("next", "other"), "ja", host.transport))
+        host.clock.advance()
+        host.requests[1].second("stale")
+        host.requests[2].second("valid")
+        host.clock.advance(500)
+        assertEquals(listOf("ja:valid"), host.stored)
+        assertEquals(2, host.states.count { !it.busy })
+        host.session.close()
+    }
 }

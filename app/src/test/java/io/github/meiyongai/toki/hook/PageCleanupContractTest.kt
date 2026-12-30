@@ -15,6 +15,35 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class PageCleanupContractTest {
+    interface InboxProtocol { fun enable(): Boolean }
+    class Recommendations : InboxProtocol { override fun enable() = true }
+    class OtherPage { fun enable() = true }
+    open class Shared : InboxProtocol { override fun enable() = true }
+    class Inherited : Shared()
+
+    @Test fun onlyDeclaredInboxProviderCanBeExcluded() {
+        val protocol = InboxProtocol::class.java
+        assertEquals(Recommendations::class.java, InboxRecommendation.entry(Recommendations::class.java, protocol).declaringClass)
+        for (other in listOf(OtherPage::class.java, Inherited::class.java, protocol)) {
+            assertTrue(runCatching { InboxRecommendation.entry(other, protocol) }.isFailure)
+        }
+    }
+
+    @Test fun excludeWholeProviderBeforeItCanRegisterPaginationAndRespectNativeDisableOnRestore() {
+        val gate = InboxRecommendation()
+        var calls = 0
+        fun include(native: Boolean) = gate.include { calls++; native }
+        assertTrue(include(true))
+        assertFalse(include(false))
+        gate.configure(true)
+        repeat(200) { assertFalse(include(true)) }
+        assertEquals(2, calls)
+        gate.configure(false)
+        assertFalse(include(false))
+        assertTrue(include(true))
+        assertEquals(4, calls)
+    }
+
     class Inflated {
         @JvmField var content: View? = null
         fun onViewCreated(view: View) = Unit

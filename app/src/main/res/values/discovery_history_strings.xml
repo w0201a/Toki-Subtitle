@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="discovery_history_hint">Keeps up to 32 control IDs per section, including items seen only once. No messages or search terms are saved. Marking items as seen or turning off detection keeps your choices. Turning detection off clears history on each app when it receives the change.</string>
+    <string name="discovery_history_cached">TikTok did not respond. Showing the last saved results.</string>
+    <string name="discovery_restore">Restore</string>
+    <string name="discovery_hide">Hide</string>
+    <string name="discovery_unavailable">This ID may refer to a shared control or a container. It cannot be hidden separately.</string>
+    <string name="discovery_selection">Hidden items outside the current results</string>
+    <string name="discovery_manual_share">A custom rule in Share panel also hides this item. Edit that rule to make it visible.</string>
+    <string name="discovery_remove_rule">Remove this rule</string>
+    <string name="discovery_action_hint">Changes apply to the selected item. Reopen the page if needed. Named controls share their switch with Page cleanup.</string>
+</resources>

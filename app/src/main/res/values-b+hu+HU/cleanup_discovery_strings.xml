@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Új felületelemek</string>
+    <string name="discovery_hint">A beépített listán nem szereplő elemek itt jelennek meg, miután a TikTok betöltötte őket.</string>
+    <string name="discovery_counts">Új %1$d · Összesen %2$d · Rejtett %3$d</string>
+    <string name="discovery_new">Új</string>
+    <string name="discovery_mark_seen">Eredmények megjelölése megtekintettként</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Videó oldalsávja</string>
+    <string name="discovery_custom">Az egyéni megosztási szabályok is elrejtik</string>
+</resources>

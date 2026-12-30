@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layout_opacity_group">Section opacity</string>
+    <string name="layout_opacity_inherited">Inherited opacity</string>
+    <string name="layout_opacity_adjust">Adjust</string>
+    <string name="layout_opacity_reset">Use inherited opacity</string>
+    <string name="layout_opacity_pin">Keep this percentage</string>
+    <string name="layout_opacity_error">Could not save opacity. Try again.</string>
+    <string name="layout_fade">Fade while idle</string>
+    <string name="layout_fade_duration">Fade over %1$d s to %2$d%% opacity</string>
+    <string name="layout_fade_full">Lower the opacity above to see a fade.</string>
+    <string name="layout_fade_hint">Touch the video or change videos to reveal this control again.</string>
+</resources>

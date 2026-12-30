@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Elemente të reja të ndërfaqes</string>
+    <string name="discovery_hint">Elementet që mungojnë në listën e integruar shfaqen këtu pasi TikTok t’i ngarkojë.</string>
+    <string name="discovery_counts">Të reja %1$d · Gjithsej %2$d · Të fshehura %3$d</string>
+    <string name="discovery_new">E re</string>
+    <string name="discovery_mark_seen">Shënoji rezultatet si të shikuara</string>
+    <string name="discovery_profile">Profili</string>
+    <string name="discovery_side">Shiriti anësor i videos</string>
+    <string name="discovery_custom">Fshihet edhe nga rregullat e personalizuara të shpërndarjes</string>
+</resources>

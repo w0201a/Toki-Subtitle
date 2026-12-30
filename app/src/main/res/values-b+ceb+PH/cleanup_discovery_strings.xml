@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Bag-ong mga aytem sa interface</string>
+    <string name="discovery_hint">Ang mga aytem nga wala sa daan nga listahan makita dinhi human kini ma-load sa TikTok.</string>
+    <string name="discovery_counts">Bag-o %1$d · Tanan %2$d · Gitago %3$d</string>
+    <string name="discovery_new">Bag-o</string>
+    <string name="discovery_mark_seen">Markahi ang mga resulta nga nakita na</string>
+    <string name="discovery_profile">Profile</string>
+    <string name="discovery_side">Sidebar sa video</string>
+    <string name="discovery_custom">Gitago usab kini sa imong kaugalingong mga lagda sa pagpaambit</string>
+</resources>

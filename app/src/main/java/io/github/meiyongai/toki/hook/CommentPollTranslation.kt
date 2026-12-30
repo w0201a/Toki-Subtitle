@@ -4,13 +4,12 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.TextView
 import io.github.libxposed.api.XposedModule
-import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 
 /** TikTok 47.0.3 评论投票。仅读取宿主模型，通过显示控件更新译文。 */
 internal object CommentPollTranslation {
     private const val OWNER = "CommentPollTranslation"
 
-    fun install(module: XposedModule, loader: ClassLoader) = HookRuntime.install(OWNER) {
+    fun install(module: XposedModule, loader: ClassLoader, automatic: CommentAutomaticState) = HookRuntime.install(OWNER) {
         val cell = loader.adaptiveClass("com.ss.android.ugc.aweme.commentv2.commentlist.powercell.PollCell")
         val poll = loader.adaptiveClass("com.ss.android.ugc.aweme.comment.model.PollInfo")
         val title = poll.adaptiveField("title")
@@ -28,11 +27,12 @@ internal object CommentPollTranslation {
             else (optionViews.get(target) as? List<*>)?.getOrNull(index - 1)?.let { view ->
                 view.javaClass.adaptiveMethod("setOptionLabel", String::class.java).invoke(view, text)
             }
-        }, { HookRuntime.event(OWNER, it) })
+        }, { HookRuntime.event(OWNER, it) }, allowed = { automatic.enabled() == true })
         val main = Handler(Looper.getMainLooper())
-        HookRuntime.onDispose(OWNER) { main.post { queue.close() } }
+        val observer = automatic.Observer { queue.setEnabled(automatic.enabled() == true) }
+        HookRuntime.onDispose(OWNER) { main.post { observer.close(); queue.close() } }
         HookRuntime.subscribe(OWNER) {
-            main.post { queue.setEnabled(ConfigClient.getBoolean(CommentTranslateHook.KEY_COMMENT_TRANSLATE_ENABLED)) }
+            main.post { queue.setEnabled(automatic.enabled() == true) }
         }
         fun bindPoll(target: Any, info: Any) {
             try {
@@ -42,8 +42,8 @@ internal object CommentPollTranslation {
                 val texts = listOf(title.get(info) as? String ?: "") + options.map {
                     if (it == null) "" else optionText.get(it) as? String ?: ""
                 }
-                HookRuntime.event(OWNER, "bound fields=${texts.size} enabled=${ConfigClient.getBoolean(CommentTranslateHook.KEY_COMMENT_TRANSLATE_ENABLED)}")
-                queue.setEnabled(ConfigClient.getBoolean(CommentTranslateHook.KEY_COMMENT_TRANSLATE_ENABLED))
+                observer.bind(target)
+                queue.setEnabled(automatic.enabled() == true)
                 queue.bind(target, texts)
             } catch (error: Exception) {
                 queue.unbind(target)
@@ -62,7 +62,7 @@ internal object CommentPollTranslation {
             result
         }
         module.trackHook(OWNER, unbind).intercept { chain ->
-            chain.thisObject?.let(queue::unbind)
+            chain.thisObject?.let { observer.unbind(it); queue.unbind(it) }
             chain.proceed()
         }
         HookRuntime.event(OWNER, "ready bind=${bind.name}; question and options; display only")

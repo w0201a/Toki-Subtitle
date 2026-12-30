@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_control_title">Control TikTok</string>
+    <string name="host_control_summary">Start, stop or restart · ADB / Shizuku</string>
+    <string name="host_control_no_launcher">No launch activity found. TikTok was left unchanged.</string>
+    <string name="host_control_stop_failed">Could not confirm that TikTok stopped. Check Shizuku and try again.</string>
+    <string name="host_control_stopped">TikTok stopped.</string>
+    <string name="host_control_start_failed">Could not open TikTok. Check that it is installed and enabled.</string>
+    <string name="host_control_stopped_start_failed">TikTok stopped but could not reopen. Tap Start to try again.</string>
+    <string name="host_control_root_failed">Root restart failed. Check that Toki has su access.</string>
+    <string name="host_control_permission_failed">Could not request access. Check that Shizuku is running and try again.</string>
+    <string name="host_control_denied">Access denied. Allow Toki in the Shizuku manager.</string>
+    <string name="host_control_manager_failed">Could not open Shizuku. Open it from your app list.</string>
+    <string name="host_control_checking">Checking Shizuku access…</string>
+    <string name="host_control_missing">Install Shizuku and start its service with ADB to stop or restart TikTok.</string>
+    <string name="host_control_offline">Shizuku is offline. Open the manager and follow the ADB instructions to start the service.</string>
+    <string name="host_control_unsupported">This Shizuku version is unsupported. Update it and restart the service.</string>
+    <string name="host_control_requestable">Allow Toki to use Shizuku to stop or restart TikTok. Starting TikTok requires no permission.</string>
+    <string name="host_control_adb">Shizuku · ADB access granted</string>
+    <string name="host_control_root">Shizuku · Root access granted</string>
+    <string name="host_control_permit">Grant Shizuku access</string>
+    <string name="host_control_manager">Open Shizuku</string>
+    <string name="host_control_warning">Stopping or restarting TikTok may discard unsaved changes.</string>
+    <string name="host_control_start">Start</string>
+    <string name="host_control_stop">Stop</string>
+    <string name="host_control_restart">Restart</string>
+    <string name="host_control_root_restart">Restart with Root (su)</string>
+    <string name="host_permission_wait">Waiting for permission…</string>
+    <string name="host_su_title">Root · TikTok controls</string>
+    <string name="host_adb_title">LSPatch · Shizuku (ADB)</string>
+    <string name="host_su_permit">Request Root access</string>
+    <string name="host_su_granted">Root access granted</string>
+    <string name="host_su_requestable">Allow Toki to use su to stop or restart TikTok.</string>
+    <string name="host_su_denied">Root access unavailable. Check your grant or try again.</string>
+    <string name="host_su_stop_failed">Could not stop TikTok. Check Root access.</string>
+    <string name="host_permission_scope">Starting TikTok needs no permission. Access cannot confirm module injection.</string>
+    <string name="toki_current_changes">Open version details and check for updates at the top of Home. Logs and diagnostics open from a single row. Drag captions with native styling and keep your axis locks. Reopen TikTok to load the updated module.</string>
+    <string name="toki_sample_running">Sampling…</string>
+    <string name="toki_sample_start">Sample performance</string>
+    <string name="toki_sample_report">Performance report</string>
+    <string name="toki_sync_ready">Changes sync to the standalone Toki app.</string>
+    <string name="toki_nav_title">Toki Subtitle</string>
+    <string name="toki_settings_filter">Find a category</string>
+    <string name="toki_filter_empty">No categories match your search.</string>
+    <string name="toki_clear_filter">Clear search</string>
+</resources>

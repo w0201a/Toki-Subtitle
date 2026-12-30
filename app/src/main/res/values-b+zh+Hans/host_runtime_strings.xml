@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="host_rootless_action">免 Root 加载条件未满足</string>
+    <string name="host_no_lspatch">当前 TikTok 安装包中未检测到 LSPatch 配置。仅连接管理器无法加载 Toki。请先核对所选安装包，保留现有数据。</string>
+    <string name="host_outside_scope">LSPatch 返回的 Toki 作用域中没有当前 TikTok。请在管理器中核对目标应用和模块。重新适配不会改变作用域。</string>
+    <string name="host_integrated_missing">当前集成包没有内嵌 Toki。只更新独立 Toki 无法将模块加入这个安装包。</string>
+    <string name="host_mixed_loaders">检测到两套加载器文件</string>
+    <string name="host_mixed_loaders_details">TikTok 安装包内同时有 NPatch 和 LSPatch 文件。仅凭安装包无法确认实际启动了哪一套。</string>
+    <string name="host_build_current">TikTok 正在运行本次构建的 Toki。</string>
+    <string name="host_build_different">TikTok 运行的 Toki 与当前应用构建不同。请在 TikTok 下次启动后再检查。</string>
+    <string name="host_build_unknown">TikTok 已回应，缺少核对 Toki 构建所需的信息。</string>
+    <string name="host_local_mode">LSPatch 集成模式</string>
+    <string name="host_local_module_differs">TikTok 内嵌的 Toki 与本应用所带的模块不同。更新本应用或重新适配都不会替换内嵌模块，评论翻译修复可能尚未生效。</string>
+    <string name="host_local_mode_details">TikTok 内嵌了 Toki。可以在这里更改设置，更新独立应用不会替换内嵌模块。</string>
+    <string name="host_framework_connected">框架已连接，配置已同步</string>
+    <string name="host_framework_sync_pending">框架已连接，配置待同步</string>
+    <string name="host_runtime_checking">正在检查 TikTok 是否加载了 Toki…</string>
+    <string name="host_runtime_loaded">TikTok 已加载 Toki。各项功能的运行情况请查看“功能状态监控”。</string>
+    <string name="host_runtime_waiting">未收到 TikTok 主进程的回应。打开 TikTok 后返回这里，可再次检查模块是否加载。</string>
+    <string name="host_runtime_direct_dex">未收到 TikTok 主进程的回应。如果 TikTok 已打开，LSPatch 直接注入 DEX 时可能遇到 Kotlin 冲突，导致 Toki 无法加载。重新适配无法修复加载器故障。</string>
+    <string name="host_preview_action">在 Toki 内检查安装包（只读）</string>
+    <string name="host_preview_progress">正在 Toki 内检查基础规则 · %1$d%%</string>
+    <string name="host_preview_result">安装包中有 %1$d / %2$d 项基础规则匹配。本次只读检查不含扩展，未修改 TikTok，也无法确认功能已生效。</string>
+    <string name="host_preview_failed">本地检查未完成。如有其他扫描正在进行，请等它结束后重试。</string>
+    <string name="host_scan_direct_wait">重新适配待确认，未收到 TikTok 回应。如果已打开 TikTok，LSPatch 直接注入 DEX 时可能在加载 Toki 前就中断。反复适配无法解决加载器故障。</string>
+    <string name="host_scan_no_response">已请求重新适配，尚未收到 TikTok 回应。打开 TikTok 后回到这里查看。</string>
+    <string name="host_scan_unconfirmed">TikTok 已加载 Toki，尚未确认本次重新适配。</string>
+    <string name="host_receipt_scanning">TikTok 已收到本次请求，正在扫描基础规则。</string>
+    <string name="host_receipt_extensions">TikTok 正在检查字幕扩展。</string>
+    <string name="host_receipt_saving">TikTok 正在保存并核对本次扫描结果。</string>
+    <string name="host_receipt_ready">TikTok 已完成本次扫描。可在“功能状态监控”中查看各项功能。</string>
+    <string name="host_receipt_partial">TikTok 已完成扫描，部分项目不可用。请查看“功能状态监控”。</string>
+    <string name="host_receipt_failed">TikTok 已收到请求，但本次扫描失败。请查看模块日志。</string>
+    <string name="host_receipt_saved">TikTok 已读到本次请求的历史扫描记录。当前效果请查看“功能状态监控”。</string>
+    <string name="host_scan_sync_pending">重新适配请求已保存在本机，正在等待框架配置同步。</string>
+    <string name="host_receipt_poll_ended">自动查询已结束，尚未收到最终扫描结果。重新进入此页可再次查询。</string>
+    <string name="host_injection_confirmed">Toki 已在 TikTok 中运行</string>
+    <string name="host_framework_unconfirmed">已收到 TikTok 回执，独立端暂未连接框架服务。</string>
+</resources>

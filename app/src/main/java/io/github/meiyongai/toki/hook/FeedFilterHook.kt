@@ -239,7 +239,7 @@ object FeedFilterHook {
         val rejected = linkedMapOf<String, Long>()
         for (item in items.filterNotNull()) {
             val entry = reader.read(item, scope)
-            if (scope == FeedScope.FOR_YOU && !entry.photo && entry.durationMs == 0L) {
+            if (scope == FeedScope.FOR_YOU && entry.durationMs == 0L && entry.timedVideo) {
                 HookRuntime.count("FeedFilterHook", "时长未提供")
             }
             val reason = rules.reason(entry, scope)

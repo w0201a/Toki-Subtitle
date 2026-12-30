@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="offline_comment_download_title">下載時快取評論原文與譯文</string>
-    <string name="offline_comment_download_hint">離線影片下載完成時，連線取得評論分頁、回覆並提前翻譯。此開關另行授權背景評論／翻譯連線，即使播放設為僅本機；斷線只讀既有原文譯文。依影片持久保留、不按LRU淘汰，失敗不標完成。字幕尚未接入。 儲存在宿主私有離線伴隨目錄，僅隨手動清空全部離線影片清理；解除安裝或清除應用程式資料仍可能刪除。</string>
+    <string name="offline_comment_download_hint">離線影片下載完成時，連線取得評論分頁、回覆並提前翻譯。此開關另行授權背景評論／翻譯連線，即使播放設為僅本機；斷線只讀既有原文譯文。依影片持久保留、不按LRU淘汰，失敗不標完成。字幕檔由離線影片功能單獨快取，遵守僅使用本機資料設定。 儲存在宿主私有離線伴隨目錄，僅隨手動清空全部離線影片清理；解除安裝或清除應用程式資料仍可能刪除。</string>
     <string name="offline_comment_backfill_title">主動補齊已下載影片</string>
     <string name="offline_comment_backfill_hint">連線時掃描既有離線影片，補齊缺少評論與譯文；需開啟下載時快取。</string>
     <string name="offline_comment_passive_title">開啟舊離線影片時補齊</string>
     <string name="offline_comment_passive_hint">僅針對舊下載：連線開啟時補齊缺少評論／譯文。新下載一律從下載完成回呼處理。</string>
     <string name="offline_comment_cache_complete">評論原文與譯文已快取，可離線讀取。</string>
     <string name="offline_comment_cache_incomplete">評論／譯文尚未快取完整，缺少譯文需連線補齊；既有原文仍可離線讀取。</string>
+    <string name="parallel_downloads_title">多執行緒下載與翻譯</string>
+    <string name="parallel_downloads_scope">預設關閉。可並行處理離線影片、字幕、評論、媒體和評論區翻譯。只加速已開啟的功能。</string>
+    <string name="parallel_downloads_warning">開啟後，短時間內會占用更多頻寬，可能加快流量消耗、增加耗電和發熱，導致播放卡頓。伺服器也可能限流，觸發重試，反而更慢。</string>
+    <string name="parallel_downloads_confirm">開啟多執行緒加速？</string>
+    <string name="parallel_downloads_details">建議使用 Wi-Fi。影片最多分兩組提交，實際傳輸速度由 TikTok 決定。字幕和評論原文各最多同時處理 3 項，評論媒體 2 項，離線翻譯 4 項，評論區自動翻譯 3 則。\n\n關閉後，已送出的請求會繼續完成，Toki 各佇列恢復逐項處理。匯入設定後需手動重新開啟。</string>
+    <string name="parallel_downloads_accept">確認開啟</string>
 </resources>

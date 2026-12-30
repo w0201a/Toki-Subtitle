@@ -21,16 +21,20 @@ internal object TranslationNetworkPolicy {
     internal fun remoteAvailable(): Boolean = remoteAllowed()
 
     private fun remoteAllowed(): Boolean {
-        if (!ConfigClient.isReady || ConfigClient.getBoolean(KEY)) return false
+        val settings = ConfigClient.effectiveSnapshotOrNull() ?: return false
+        return !settings.boolean(KEY) && hasValidatedInternet()
+    }
+
+    /** Shared connectivity requirement. The caller decides which setting authorizes the operation. */
+    fun hasValidatedInternet(): Boolean {
         val context = HookRuntime.hostContext ?: return false
         return try {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
             val network = manager.activeNetwork ?: return false
             val capabilities = manager.getNetworkCapabilities(network) ?: return false
-            allowsRemote(ConfigClient.isReady, ConfigClient.getBoolean(KEY),
-                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-        } catch (_: Exception) { false } // Missing permission/capabilities never grants remote execution.
+            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        } catch (_: Exception) { false }
     }
 
     fun showMissingTranslation() = HostSettingsEntry.showMessage(R.string.local_translation_unavailable)

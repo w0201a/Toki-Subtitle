@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Vipengee vipya vya kiolesura</string>
+    <string name="discovery_hint">Vipengee visivyo kwenye orodha iliyojengewa ndani huonekana hapa baada ya TikTok kuvipakia.</string>
+    <string name="discovery_counts">Vipya %1$d · Jumla %2$d · Vilivyofichwa %3$d</string>
+    <string name="discovery_new">Kipya</string>
+    <string name="discovery_mark_seen">Weka alama kuwa matokeo yameonekana</string>
+    <string name="discovery_profile">Wasifu</string>
+    <string name="discovery_side">Upau wa pembeni wa video</string>
+    <string name="discovery_custom">Sheria maalum za kushiriki pia huficha kipengee hiki</string>
+</resources>

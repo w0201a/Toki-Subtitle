@@ -1,6 +1,7 @@
 package io.github.meiyongai.toki.subtitle.hook
 
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.util.TypedValue
@@ -10,12 +11,14 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.TextView
+import io.github.meiyongai.toki.subtitle.model.SubtitleRenderPolicy
 import io.github.meiyongai.toki.subtitle.model.SubtitleAppearance
 import io.github.meiyongai.toki.subtitle.model.SubtitleCaptionPresentation
 import io.github.meiyongai.toki.subtitle.ui.StyledSubtitleTextView
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import io.github.meiyongai.toki.subtitle.provider.ConfigSnapshot
 import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
 /** 页面内的字幕显示层；不申请悬浮窗权限，不改变宿主字幕布局和字体字段。 */
 internal class SubtitleOverlay(private val source: View,
@@ -24,17 +27,53 @@ internal class SubtitleOverlay(private val source: View,
     private val singleOwner: Boolean = false,
     private val nativeSources: () -> List<View> = { emptyList() },
     private val authoritativeGap: () -> Boolean = { false },
-    private val configuration: () -> ConfigSnapshot? = { if (ConfigClient.isReady) ConfigClient.snapshot() else null }
+    private val mediaView: () -> View? = { null },
+    private val configuration: () -> ConfigSnapshot? = { ConfigClient.effectiveSnapshotOrNull() }
 ) : AutoCloseable,
     View.OnAttachStateChangeListener, ViewTreeObserver.OnPreDrawListener {
     companion object {
-        private val sources = WeakHashMap<View, Unit>()
+        private val sources = WeakHashMap<View, Int>()
         private val nativeBindings = WeakHashMap<SubtitleOverlay, Unit>()
         private val timelineBindings = WeakHashMap<SubtitleOverlay, Unit>()
         var sourceRevision = 0L
             private set
         fun isSource(view: View): Boolean = view in sources
+        private var reverseLayer: SubtitleOverlay? = null
+        private var reverseVideo = ""
+
+        fun at(activity: android.app.Activity, x: Float, y: Float): SubtitleOverlay? =
+            reverseLayer?.takeIf { it.hit(activity, x, y) }
+                ?: timelineBindings.keys.firstOrNull { it.hit(activity, x, y) }
+                ?: nativeBindings.keys.firstOrNull { it.hit(activity, x, y) }
+
+        /** Reverse is driven by decoded frame timestamps, never by forward-play progress. */
+        fun reverseFrame(view: View, id: String, position: Long) {
+            if (reverseVideo != id) {
+                endReverse(reverseVideo)
+                reverseVideo = id
+            }
+            val bindings = (nativeBindings.keys + timelineBindings.keys).filter {
+                it !== reverseLayer && it.videoId == id && it.source.rootView === view.rootView
+            }
+            val original = bindings.firstOrNull { it.translator?.timelineReady(id) == true } ?: run {
+                reverseLayer?.close()
+                reverseLayer = null
+                return
+            }
+            val cue = original.translator?.cueRangeAt(id, position)?.text.orEmpty()
+            val binding = reverseLayer ?: SubtitleOverlay(view, original.translator, timelineSource = true,
+                singleOwner = true, configuration = original.configuration).also { reverseLayer = it }
+            if (cue != binding.caption || binding.videoId != id) binding.update(if (cue.isBlank()) "HIDDEN" else "EXPANDED", cue, id)
+            binding.onPreDraw()
+        }
+        fun endReverse(id: String) {
+            if (reverseVideo != id) return
+            reverseVideo = ""
+            reverseLayer?.close()
+            reverseLayer = null
+        }
     }
+    private var closed = false
     private var layer: FrameLayout? = null
     private var layerHost: ViewGroup? = null
     private var label: StyledSubtitleTextView? = null
@@ -58,16 +97,24 @@ internal class SubtitleOverlay(private val source: View,
     private var retryAt = 0L
     private var lastDiagnostic = ""
     private val hidden = WeakHashMap<View, Float>()
+    private var missingConfigurationSince: Long? = null
+    private var pendingText = java.lang.ref.WeakReference<TextView>(null)
+    private var pendingBaseline: String? = null
     private val sourceRect = Rect()
-    private val sourceLocation = IntArray(2)
+    private val visibleHost = Rect()
     private val overlayLocation = IntArray(2)
-    private val viewportLocation = IntArray(2)
+    private val playerBounds = SubtitlePlayerBounds()
+    private var viewport: SubtitleViewport? = null
+    private var drawn: SubtitleViewport.Label? = null
+    private val toScreen = Matrix()
+    private val toCell = Matrix()
+    private val delta = FloatArray(2)
     private var draggedPosition: Pair<Float, Float>? = null
     private var savedRevision = -1L
     var frameRevision = 0L
         private set
     init {
-        sources[source] = Unit
+        sources[source] = (sources[source] ?: 0) + 1
         if (!timelineSource) nativeBindings[this] = Unit else timelineBindings[this] = Unit
         sourceRevision++
         source.addOnAttachStateChangeListener(this)
@@ -75,6 +122,15 @@ internal class SubtitleOverlay(private val source: View,
     }
 
     fun update(displayState: String, text: String, video: String = "") {
+        if (video != videoId) restoreSource()
+        pendingText.clear()
+        pendingBaseline = null
+        if (!timelineSource && displayState == "EXPANDED" && text.isBlank()) {
+            rendererText(source, text)?.let {
+                pendingText = java.lang.ref.WeakReference(it)
+                pendingBaseline = it.text.toString()
+            }
+        }
         frameRevision++
         frameUpdatedAt = android.os.SystemClock.uptimeMillis()
         val playback = translator?.playbackRevision ?: 0L
@@ -121,21 +177,46 @@ internal class SubtitleOverlay(private val source: View,
         return true
     }
 
-    // SUB-POSITION：直接在页面顶层布局，字幕父容器的宽高和裁剪不参与位置计算。
+    // 在当前视频卡片内定位。翻页只改变卡片的可见范围，不移动卡片内的字幕。
     private fun render() {
         val settings = configuration()
+        if (settings == null && hidden.isNotEmpty() && visiblePage() != null) {
+            val now = android.os.SystemClock.uptimeMillis()
+            val since = missingConfigurationSince ?: now.also { missingConfigurationSince = it }
+            if (now - since < 100L) {
+                // Do not keep an old sentence or start translation while a new snapshot is pending.
+                layer?.visibility = View.INVISIBLE
+                resetTranslation()
+                suppressRenderers()
+                source.postInvalidateOnAnimation()
+                return
+            }
+        } else missingConfigurationSince = null
         if (settings != null && draggedPosition != null && settings.revision != savedRevision) draggedPosition = null
         if (settings == null || !presentationEnabled(settings)) {
             resetTranslation()
             unmount()
             return
         }
-        val nativeAppearance = settings.string("subtitle_render_mode", "native") == "native"
+        if (reverseVideo.isNotEmpty() && reverseVideo == videoId && this !== reverseLayer) {
+            layer?.visibility = View.INVISIBLE
+            if (visiblePage() != null) suppressRenderers() else restoreSource()
+            return
+        }
+        val styled = SubtitleRenderPolicy.styled(settings)
         val bilingual = settings.string("subtitle_text_mode", "translated") == "bilingual"
         // Bilingual layout is composed by Toki even when typography follows the native caption.
-        val nativeMode = nativeAppearance && !bilingual
-        val styled = settings.boolean("subtitle_style_enabled") && !nativeAppearance
-        if (!styled) draggedPosition = null
+        // Native typography and draggable placement are independent. When the host owns
+        // the text we copy its typography, never request an extra translation for a drag.
+        val nativeMode = !styled && !bilingual && !SubtitleRenderPolicy.positionsNativeCaption(settings) &&
+            !SubtitleRenderPolicy.translatedLayer(settings, translator?.isEnabled(videoId) == true)
+        if (!SubtitleRenderPolicy.canDrag(settings)) draggedPosition = null
+        if (styled && !timelineSource && state == "EXPANDED" && caption.isBlank()) {
+            val child = pendingText.get()?.takeIf { it.isAttachedToWindow } ?: rendererText(source, "")
+            val posted = child?.text?.toString()
+            if (!posted.isNullOrBlank() && posted != pendingBaseline) update("EXPANDED", posted, videoId)
+            else if (posted != null) pendingBaseline = posted
+        }
         // A stale native renderer cannot keep a verified progressing timeline behind its old label.
         if (!singleOwner && !timelineSource && translator?.hasNativeFrame(videoId) == false && framePlaybackRevision == translator.playbackRevision && timelineBindings.keys.any { binding ->
                 binding.videoId == videoId && binding.framePlaybackRevision == framePlaybackRevision &&
@@ -150,7 +231,14 @@ internal class SubtitleOverlay(private val source: View,
         // still-current cue can remain while paused, but an old unmounted cue must not reappear.
         if (!singleOwner && timelineSource && translator != null && layer == null &&
             android.os.SystemClock.uptimeMillis() - frameUpdatedAt >= 1500) return
-        if (!singleOwner && nativeMode && (!timelineSource || translator == null || translator.hasNativeFrame(videoId))) {
+        // A real, visible renderer owns native single-language mode. A clean screen
+        // with no visible renderer can still use a verified timeline cue.
+        if (nativeMode && (if (singleOwner) nativeSources().any { root ->
+                root.isAttachedToWindow && root.rootView === source.rootView && root.isShown &&
+                    (hidden[root] ?: root.alpha) > 0f && rendererText(root, caption)?.let {
+                        it.isShown && it.alpha > 0f && it.text.isNotBlank() && it.getGlobalVisibleRect(sourceRect)
+                    } == true
+            } else !timelineSource || translator == null || translator.hasNativeFrame(videoId))) {
             resetTranslation()
             unmount()
             diagnostic("state=$state chars=${caption.length} native=true")
@@ -176,16 +264,12 @@ internal class SubtitleOverlay(private val source: View,
         if (!frameVisible() || caption.isBlank() || !sourceVisible) {
             resetTranslation()
             layer?.visibility = View.INVISIBLE
-            if (singleOwner && authoritativeGap() && sourceVisible) {
-                // An authoritative timeline gap owns an empty replacement frame, not stale native text.
-                nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }.forEach { view ->
-                    hidden.getOrPut(view) { view.alpha }; view.alpha = 0f
-                }
-            } else restoreSource()
+            if (SubtitleFrameGuard.keepDuringGap(sourceVisible, authoritativeGap(), styled, hidden.isNotEmpty(),
+                    singleOwner, timelineSource, state)) suppressRenderers() else restoreSource()
             diagnostic("state=$state chars=${caption.length} source=$sourceVisible overlay=false mode=${if (nativeMode) "native" else "custom"}")
             return
         }
-        // 选择页面中足够大的 FrameLayout，让后打开的评论/菜单仍按宿主层级盖住字幕。
+        // 挂在所选视频页，评论和菜单仍按宿主层级盖住字幕。
         // 找不到页面时保留原生显示；不把浮层提升到整个 Activity 的 DecorView。
         val host = page ?: run { unmount(); return }
         if (host.width <= 0 || host.height <= 0) return
@@ -206,13 +290,15 @@ internal class SubtitleOverlay(private val source: View,
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 addView(text, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 // 专用绘制层不改变播放器父容器 childCount、索引、布局或触摸分发。
+                // Keep translated captions above text stickers in this cell only. The
+                // overlay draws after normal children, Z also orders other overlay views.
+                translationZ = 128f * resources.displayMetrics.density
                 host.overlay.add(this)
             }
             layerHost = host
         }
         val overlay = checkNotNull(layer)
         val text = checkNotNull(label)
-        overlay.visibility = View.VISIBLE
         if (overlay.width != host.width || overlay.height != host.height) {
             overlay.measure(View.MeasureSpec.makeMeasureSpec(host.width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(host.height, View.MeasureSpec.EXACTLY))
@@ -243,7 +329,7 @@ internal class SubtitleOverlay(private val source: View,
                 seenCacheRevision = cachedRevision
                 translated = translator?.cached(videoId, caption, selectedTrack)
             }
-            if (!requested && translated == null) {
+            if (this !== reverseLayer && !requested && translated == null) {
                 requested = true
                 val token = generation
                 val track = selectedTrack
@@ -264,23 +350,33 @@ internal class SubtitleOverlay(private val source: View,
         if (text.text.toString() != displayed) text.text = displayed
         val background: Int
         if (styled) {
-            val size = settings.string("subtitle_size", "20")!!.toFloat()
+            val nativeBase = !SubtitleRenderPolicy.tokiBase(settings)
+            val native = if (nativeBase) nativeTextView() else null
+            val size = settings.string("subtitle_size")?.toFloatOrNull()
             val weight = when (settings.string("subtitle_weight", "normal")) {
                 "bold" -> Typeface.BOLD
                 "italic" -> Typeface.ITALIC
                 "bold_italic" -> Typeface.BOLD_ITALIC
                 else -> Typeface.NORMAL
             }
-            val pixels = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size, text.resources.displayMetrics)
+            val pixels = if (size == null && native != null) native.textSize
+                else TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, size ?: 20f, text.resources.displayMetrics)
             if (kotlin.math.abs(text.textSize - pixels) > .5f) text.setTextSize(TypedValue.COMPLEX_UNIT_PX, pixels)
             val name = settings.string("subtitle_font", "sans-serif") ?: "sans-serif"
-            val font = io.github.meiyongai.toki.subtitle.ui.SubtitleFontResolver.shared.resolve(text, name, weight,
+            val font = if (native != null && settings.string("subtitle_font") == null && settings.string("subtitle_font_asset").isNullOrEmpty()) {
+                if (settings.string("subtitle_weight") == null) native.typeface else Typeface.create(native.typeface, weight)
+            } else io.github.meiyongai.toki.subtitle.ui.SubtitleFontResolver.shared.resolve(text, name, weight,
                 settings.string("subtitle_font_asset", "").orEmpty())
             if (text.typeface != font) text.typeface = font
-            val color = Color.parseColor(settings.string("subtitle_color", "#FFFFFFFF"))
+            val color = settings.string("subtitle_color")?.let(Color::parseColor) ?: native?.currentTextColor ?: Color.WHITE
             if (text.currentTextColor != color) text.setTextColor(color)
-            background = if (settings.string("subtitle_background_mode", "show") == "hide") Color.TRANSPARENT
-                else Color.parseColor(settings.string("subtitle_background", "#80000000"))
+            background = when {
+                settings.string("subtitle_background_mode") == "hide" -> Color.TRANSPARENT
+                native != null && settings.string("subtitle_background") == null &&
+                    settings.string("subtitle_background_mode") == null ->
+                    ((native.background ?: source.background) as? android.graphics.drawable.ColorDrawable)?.color ?: Color.TRANSPARENT
+                else -> Color.parseColor(settings.string("subtitle_background", "#80000000"))
+            }
         } else {
             val native = nativeTextView()
             val pixels = native?.textSize ?: TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 20f, text.resources.displayMetrics)
@@ -301,41 +397,66 @@ internal class SubtitleOverlay(private val source: View,
             text.applyAppearance(checkNotNull(appliedAppearance), background)
             appearanceBackground = background
         }
-        val margin = (12 * text.resources.displayMetrics.density).toInt()
-        val viewport = placementViewport()
-        text.measure(View.MeasureSpec.makeMeasureSpec((viewport.width - margin * 2).coerceAtLeast(1), View.MeasureSpec.AT_MOST),
-            View.MeasureSpec.makeMeasureSpec((viewport.height - margin * 2).coerceAtLeast(1), View.MeasureSpec.AT_MOST))
-        viewport.getLocationOnScreen(viewportLocation)
-        overlay.getLocationOnScreen(overlayLocation)
-        val viewportPosition = SubtitlePlacement.place(viewport.width, viewport.height, text.measuredWidth, text.measuredHeight,
-            viewport.height * .78f - text.measuredHeight,
-            if (styled) draggedPosition?.first ?: settings.string("subtitle_x", "0")!!.toFloat() else 0f,
-            if (styled) draggedPosition?.second ?: settings.string("subtitle_y", "0")!!.toFloat() else 0f, margin)
-        val position = (viewportPosition.first + viewportLocation[0] - overlayLocation[0]) to
-            (viewportPosition.second + viewportLocation[1] - overlayLocation[1])
-        text.layout(position.first, position.second, position.first + text.measuredWidth, position.second + text.measuredHeight)
+        // Keep drawing above stickers within the cell. A comments animation changes the
+        // media bounds, whereas a swipe only clips the already-positioned label.
+        val frame = playerBounds.resolve(host, mediaView()) ?: return releaseClippedCaption()
+        viewport = frame
+        if (!clipToPlayer(host, frame)) return releaseClippedCaption()
+        if (overlay.clipBounds != visibleHost) overlay.clipBounds = visibleHost
+        val margin = minOf((12 * text.resources.displayMetrics.density).toInt(), frame.width / 10, frame.height / 10)
+        val maxWidth = frame.width - margin * 2
+        if (maxWidth <= text.paddingLeft + text.paddingRight) return releaseClippedCaption()
+        // Measure the real wrapped height so a truncated label cannot hide the original.
+        text.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+        val offset = SubtitleRenderPolicy.position(settings, draggedPosition)
+        val position = frame.place(text.measuredWidth, text.measuredHeight, offset, margin)
+            ?: return releaseClippedCaption()
+        drawn = position
+        text.pivotX = 0f
+        text.pivotY = 0f
+        if (text.scaleX != position.scale) text.scaleX = position.scale
+        if (text.scaleY != position.scale) text.scaleY = position.scale
+        text.layout(position.left, position.top, position.left + text.measuredWidth, position.top + text.measuredHeight)
+        overlay.visibility = View.VISIBLE
         // 保留原视图测量和宿主状态；仅当独立层已可显示时隐藏重复绘制，关闭/离开即恢复。
         // 隐藏整个原字幕渲染容器，包含原背景；isShown 与布局保持不变。
-        if (!timelineSource) {
-            hidden.getOrPut(source) { source.alpha }
-            if (source.alpha != 0f) source.alpha = 0f
-        }
+        suppressRenderers()
         if (!singleOwner && timelineSource && translator?.hasNativeFrame(videoId) == false) {
             nativeBindings.keys.filter { it.videoId == videoId && it.framePlaybackRevision == framePlaybackRevision &&
                 it.visiblePage() != null }.forEach { it.yieldToTimeline() }
         }
-        if (singleOwner) {
-            val eligible = nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }
-            hidden.keys.toList().filter { it !in eligible }.forEach { view -> hidden.remove(view)?.let { view.alpha = it } }
-            eligible.forEach { view -> hidden.getOrPut(view) { view.alpha }; view.alpha = 0f }
-        }
         diagnostic("state=$state chars=${caption.length} source=true overlay=true sizePx=${text.textSize}" +
-            " bounds=${position.first},${position.second},${text.measuredWidth},${text.measuredHeight} page=${overlay.width}x${overlay.height}")
+            " bounds=${position.left},${position.top},${position.width},${position.height} page=${overlay.width}x${overlay.height}")
     }
 
-    private fun presentationEnabled(settings: ConfigSnapshot): Boolean = settings.boolean("subtitle_style_enabled") ||
-        (settings.boolean("video_translate_enabled") &&
-            (translator?.isEnabled(videoId) == true || timelineSource && translator?.canPrefetch(videoId) == true))
+    private fun clipToPlayer(host: View, frame: SubtitleViewport): Boolean =
+        host.getLocalVisibleRect(visibleHost) && visibleHost.intersect(frame.left, frame.top,
+            frame.left + frame.width, frame.top + frame.height)
+
+    private fun releaseClippedCaption() {
+        drawn = null
+        layer?.visibility = View.INVISIBLE
+        restoreSource()
+    }
+
+    private fun presentationEnabled(settings: ConfigSnapshot): Boolean {
+        if (SubtitleRenderPolicy.styled(settings)) return true
+        if (timelineSource && settings.boolean(OfflineVideoHook.KEY) &&
+            OfflinePlaybackContext.state.selectedOffline(videoId) && translator?.canPrefetch(videoId) == true) return true
+        if (!settings.boolean("video_translate_enabled")) return false
+        if (translator?.isEnabled(videoId) == true || timelineSource && translator?.canPrefetch(videoId) == true) return true
+        // A visible host caption may be original-only. Never turn a hidden track back
+        // on to position it. Recheck the actual renderer and its current text.
+        if (!singleOwner || caption.isBlank() || !SubtitleRenderPolicy.positionsNativeCaption(settings)) return false
+        return nativeSources().any { root ->
+            root.isAttachedToWindow && root.isShown && root.rootView === source.rootView &&
+                (hidden[root] ?: root.alpha) > 0f && rendererText(root, caption)?.let {
+                    it.text.toString() == caption && it.isShown && (hidden[it] ?: it.alpha) > 0f &&
+                        it.getGlobalVisibleRect(sourceRect)
+                } == true
+        }
+    }
 
     /** Creator captions can be visibly rendered while the auto-caption state is HIDDEN.
      * Require matching native text with a visible ancestor chain; never show stale hidden frames. */
@@ -368,40 +489,11 @@ internal class SubtitleOverlay(private val source: View,
         return matches.singleOrNull()
     }
 
-    // 清屏会隐藏字幕和交互区域；用仍可见的视频页判断是否在屏幕内，不能依赖 source.isShown。
-    private fun visiblePage(): FrameLayout? {
+    // A hidden native renderer is normal in clean mode. Its video page must still be visible.
+    private fun visiblePage(): ViewGroup? {
         if (!source.isAttachedToWindow) return null
-        val metrics = source.resources.displayMetrics
-        var parent = source.parent as? View
-        while (parent != null && !parent.javaClass.name.endsWith("DecorView")) {
-            if (parent is FrameLayout && parent.width >= metrics.widthPixels * .8f &&
-                parent.height >= metrics.heightPixels * .5f) {
-                val windowBounds = Rect()
-                source.rootView.getWindowVisibleDisplayFrame(windowBounds)
-                val visibleWidth = if (windowBounds.width() > 0) minOf(parent.width, windowBounds.width()) else parent.width
-                val visibleHeight = if (windowBounds.height() > 0) minOf(parent.height, windowBounds.height()) else parent.height
-                if (parent.isShown && parent.alpha > 0f && parent.getGlobalVisibleRect(sourceRect) &&
-                    sourceRect.width() >= visibleWidth * .6f && sourceRect.height() >= visibleHeight * .6f) return parent
-                // 整个视频卡片离屏时不得继续向 Activity 查找，避免旧视频字幕覆盖新视频。
-                if (CleanSceneBinding.containsView(parent) {
-                    it is android.view.SurfaceView || it is android.view.TextureView
-                }) return null
-            }
-            parent = parent.parent as? View
-        }
-        return null
-    }
-
-    private fun placementViewport(): View = source.rootView.findViewById<View>(android.R.id.content)
-        ?.takeIf { it.width > 0 && it.height > 0 } ?: source.rootView
-
-    private fun baseline(textHeight: Int): Float {
-        val viewport = placementViewport()
-        viewport.getLocationOnScreen(viewportLocation)
-        (layerHost ?: source).getLocationOnScreen(overlayLocation)
-        // Both native-caption and timeline sources use the same window CONTENT rectangle.
-        // Their mounting hosts may be different sizes; no overlay is moved to the window root.
-        return viewportLocation[1] - overlayLocation[1] + viewport.height * .78f - textHeight
+        val page = SubtitleVideoPage.resolve(source) ?: return null
+        return page.takeIf { it.isShown && it.alpha > 0f && it.getGlobalVisibleRect(sourceRect) }
     }
 
     private fun diagnostic(value: String) {
@@ -416,68 +508,130 @@ internal class SubtitleOverlay(private val source: View,
         requested = false
         translated = null
     }
+    // The mounted layer is unique to this page. A new video closes its presenter binding.
+    // A temporary cue gap hides the layer but must not break an already captured gesture.
+    fun touchPage(activity: android.app.Activity): View? {
+        val host = layerHost ?: return null
+        if (closed || activity.isFinishing || activity.isDestroyed ||
+            source.rootView !== activity.window.decorView || !host.isAttachedToWindow ||
+            !host.isShown || visiblePage() !== host || configuration()?.let(::presentationEnabled) != true) return null
+        return layer
+    }
+
+    // Use vectors so screen and window offsets cancel. This also handles scaling the
+    // whole feed or the card instead of a child player while expanding comments.
+    private fun localDelta(host: View, dx: Float, dy: Float): Boolean {
+        toScreen.reset()
+        var current: View? = host
+        while (current != null) {
+            if (!current.matrix.isIdentity) toScreen.postConcat(current.matrix)
+            current = current.parent as? View
+        }
+        if (!toScreen.invert(toCell)) return false
+        delta[0] = dx
+        delta[1] = dy
+        toCell.mapVectors(delta)
+        return delta[0].isFinite() && delta[1].isFinite()
+    }
+
     fun hit(activity: android.app.Activity, x: Float, y: Float): Boolean {
         val text = label ?: return false
-        if (source.rootView !== activity.window.decorView || layer?.visibility != View.VISIBLE) return false
-        text.getLocationOnScreen(overlayLocation)
-        return x >= overlayLocation[0] && x <= overlayLocation[0] + text.width &&
-            y >= overlayLocation[1] && y <= overlayLocation[1] + text.height
+        val host = layerHost ?: return false
+        val frame = viewport ?: return false
+        val box = drawn ?: return false
+        if (layer?.visibility != View.VISIBLE || text.text.isNullOrBlank() || touchPage(activity) == null) return false
+        // ViewGroupOverlay is drawn in host-local coordinates. Some Android versions
+        // give its children window-relative positions with the host offset missing.
+        host.getLocationOnScreen(overlayLocation)
+        if (!localDelta(host, x - overlayLocation[0], y - overlayLocation[1])) return false
+        val localX = delta[0]
+        val localY = delta[1]
+        if (!clipToPlayer(host, frame) ||
+            !SubtitleTouchPolicy.visibleHit(localX, localY, box.left, box.top, box.left + box.width, box.top + box.height,
+                visibleHost.left, visibleHost.top, visibleHost.right, visibleHost.bottom)) return false
+        return SubtitleTouchPolicy.contains(localX, localY,
+            box.left, box.top, box.width, box.height, host.width, host.height, text.resources.displayMetrics.density)
     }
 
     fun position(): Pair<Float, Float> {
         val settings = configuration() ?: return 0f to 0f
-        return draggedPosition ?: (settings.string("subtitle_x", "0")!!.toFloat() to settings.string("subtitle_y", "0")!!.toFloat())
+        val saved = SubtitleRenderPolicy.position(settings, draggedPosition)
+        val frame = viewport ?: return saved
+        val box = drawn ?: return saved
+        if (layer?.visibility != View.VISIBLE) return saved
+        return frame.offsets(box, saved, settings.boolean("subtitle_lock_x"), settings.boolean("subtitle_lock_y"))
     }
 
-    fun canDrag(): Boolean = configuration()?.let {
-        it.boolean("subtitle_style_enabled") && it.string("subtitle_render_mode", "native") == "custom" &&
-            it.boolean("subtitle_drag_enabled") && !(it.boolean("subtitle_lock_x") && it.boolean("subtitle_lock_y"))
-    } == true
+    fun canDrag(): Boolean = configuration()?.let(SubtitleRenderPolicy::canDrag) == true
 
     fun drag(origin: Pair<Float, Float>, dx: Float, dy: Float): Pair<Float, Float>? {
         val settings = configuration() ?: return null
         if (!canDrag()) return null
         val host = layerHost ?: return null
-        if (host.width <= 0 || host.height <= 0) return null
+        val frame = viewport ?: return null
+        if (!localDelta(host, dx, dy)) return null
         val lockX = settings.boolean("subtitle_lock_x")
         val lockY = settings.boolean("subtitle_lock_y")
-        val viewport = placementViewport()
-        val requested = ((origin.first + (if (lockX) 0f else dx) * 100f / viewport.width).coerceIn(-1000f, 1000f) to
-            (origin.second + (if (lockY) 0f else dy) * 100f / viewport.height).coerceIn(-1000f, 1000f))
-        savedRevision = configuration()?.revision ?: -1L
+        val requested = frame.drag(origin, delta[0], delta[1], lockX, lockY)
+        savedRevision = settings.revision
         draggedPosition = requested
         render()
-        val text = label ?: return null
-        source.getLocationOnScreen(sourceLocation)
-        host.getLocationOnScreen(overlayLocation)
-        val baseY = baseline(text.measuredHeight)
-        return ((if (lockX) origin.first else (text.left - (viewport.width - text.width) / 2f - viewportLocation[0] + overlayLocation[0]) * 100f / viewport.width) to
-            (if (lockY) origin.second else (text.top - baseY) * 100f / viewport.height)).also { draggedPosition = it }
+        // A short gap can hide a label during a captured drag. Keep its updated
+        // offsets until the next cue rather than deriving them from the last layout.
+        if (layer?.visibility != View.VISIBLE) return requested
+        val box = drawn ?: return requested
+        return (viewport ?: return null).offsets(box, origin, lockX, lockY).also {
+            draggedPosition = it
+            host.postInvalidateOnAnimation()
+        }
     }
 
     fun discardDrag() { draggedPosition = null; source.postInvalidateOnAnimation() }
     private fun yieldToTimeline() {
         layer?.visibility = View.INVISIBLE
         // Only the verified caption renderer source, never the video/player container.
-        hidden.getOrPut(source) { source.alpha }
-        if (source.alpha != 0f) source.alpha = 0f
+        suppressRenderers()
         diagnostic("stale native frame yielded to the current local timeline")
     }
+    private fun suppressRenderers() {
+        val eligible = when {
+            singleOwner -> nativeSources().filter { it.isAttachedToWindow && it.rootView === source.rootView }
+            !timelineSource -> listOf(source)
+            else -> emptyList()
+        }.filterNot { it is android.view.SurfaceView || it is android.view.TextureView || it === it.rootView }
+        hidden.keys.toList().filter { it !in eligible }.forEach(::restoreRenderer)
+        eligible.forEach { view ->
+            hidden[view] = SubtitleFrameGuard.nativeAlpha(hidden[view], view.alpha)
+            if (view.alpha != 0f) view.alpha = 0f
+        }
+    }
+    private fun restoreRenderer(view: View) {
+        val original = hidden.remove(view) ?: return
+        if (view.alpha == 0f) view.alpha = original
+    }
     private fun restoreSource() {
-        hidden.forEach { (view, alpha) -> view.alpha = alpha }
-        hidden.clear()
+        hidden.keys.toList().forEach(::restoreRenderer)
+        missingConfigurationSince = null
     }
     private fun unmount() {
+        draggedPosition = null
         restoreSource()
         layer?.let { layerHost?.overlay?.remove(it) }
         layer = null
         layerHost = null
+        viewport = null
+        drawn = null
         label = null
     }
     override fun close() {
+        if (closed) return
+        closed = true
         nativeBindings.remove(this)
         timelineBindings.remove(this)
-        if (sources.remove(source) != null) sourceRevision++
+        sources[source]?.let { count ->
+            if (count > 1) sources[source] = count - 1 else sources.remove(source)
+            sourceRevision++
+        }
         source.removeOnAttachStateChangeListener(this)
         onViewDetachedFromWindow(source)
         caption = ""
@@ -486,13 +640,31 @@ internal class SubtitleOverlay(private val source: View,
 }
 
 internal object SubtitlePlacement {
+    private fun baseline(height: Int, textHeight: Int) = height * .78f - textHeight
+
+    fun onPage(width: Int, height: Int, textWidth: Int, textHeight: Int,
+        xPercent: Float, yPercent: Float, margin: Int): Pair<Int, Int>? {
+        if (textWidth !in 1..width || textHeight !in 1..height) return null
+        return place(width, height, textWidth, textHeight, baseline(height, textHeight), xPercent, yPercent, margin)
+    }
+
+    fun offsets(width: Int, height: Int, textWidth: Int, textHeight: Int, left: Int, top: Int,
+        saved: Pair<Float, Float>, lockX: Boolean, lockY: Boolean): Pair<Float, Float> =
+        (if (lockX) saved.first else (left - (width - textWidth) / 2f) * 100f / width) to
+        (if (lockY) saved.second else (top - baseline(height, textHeight)) * 100f / height)
+
+    fun drag(width: Int, height: Int, origin: Pair<Float, Float>, dx: Float, dy: Float,
+        lockX: Boolean, lockY: Boolean): Pair<Float, Float> =
+        (if (lockX) origin.first else (origin.first + dx * 100f / width).coerceIn(-1000f, 1000f)) to
+        (if (lockY) origin.second else (origin.second + dy * 100f / height).coerceIn(-1000f, 1000f))
+
     fun place(width: Int, height: Int, textWidth: Int, textHeight: Int, baseY: Float,
         xPercent: Float, yPercent: Float, margin: Int): Pair<Int, Int> {
         val minX = margin.coerceAtMost((width - textWidth).coerceAtLeast(0))
         val minY = margin.coerceAtMost((height - textHeight).coerceAtLeast(0))
         val maxX = (width - textWidth - margin).coerceAtLeast(minX)
         val maxY = (height - textHeight - margin).coerceAtLeast(minY)
-        return ((width - textWidth) / 2f + width * xPercent / 100f).toInt().coerceIn(minX, maxX) to
-            (baseY + height * yPercent / 100f).toInt().coerceIn(minY, maxY)
+        return ((width - textWidth) / 2f + width * xPercent / 100f).roundToInt().coerceIn(minX, maxX) to
+            (baseY + height * yPercent / 100f).roundToInt().coerceIn(minY, maxY)
     }
 }

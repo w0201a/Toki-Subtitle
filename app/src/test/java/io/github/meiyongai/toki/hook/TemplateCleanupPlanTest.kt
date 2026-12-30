@@ -9,9 +9,18 @@ import org.junit.Test
 class TemplateCleanupPlanTest {
     @Test fun dedicatedSwitchHasOneBusinessOwnerAndDoesNotRequireNavigationScan() {
         val key = LayoutElement.VIDEO_TEMPLATE.key
-        assertEquals(listOf(key) + TemplateAnchorPolicy.controls.map { it.key }, ConfigSchema.featureSwitches.getValue("TemplateCleanupHook"))
-        assertFalse(key in ConfigSchema.featureSwitches.getValue("LayoutCleanupHook"))
-        assertFalse(ConfigSchema.booleanDefault(key))
+        val elements = listOf(LayoutElement.VIDEO_TEMPLATE) + TemplateAnchorPolicy.controls
+        val expected = elements.map { it.key } + elements.map { it.opacityEnabledKey }
+        val registered = ConfigSchema.featureSwitches.getValue("TemplateCleanupHook")
+        assertEquals(12, registered.size)
+        assertEquals(expected.toSet(), registered.toSet())
+        expected.forEach { setting ->
+            assertFalse(setting in ConfigSchema.featureSwitches.getValue("LayoutCleanupHook"))
+            assertFalse(ConfigSchema.booleanDefault(setting))
+            val enabled = HostFeaturePlan(ConfigSnapshot(mapOf(setting to true)))
+            assertEquals(setOf("TemplateCleanupHook"), enabled.directHostFeatures)
+            assertFalse(enabled.requiresScan)
+        }
         val request = ConfigSnapshot(mapOf(key to true))
         val plan = HostFeaturePlan(request)
         assertEquals(setOf("TemplateCleanupHook"), plan.directHostFeatures); assertFalse(plan.requiresScan)

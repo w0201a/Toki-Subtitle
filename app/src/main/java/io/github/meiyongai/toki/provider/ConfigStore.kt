@@ -3,7 +3,7 @@ package io.github.meiyongai.toki.subtitle.provider
 import android.content.SharedPreferences
 
 /**
- * 管理端配置的唯一持久存储及框架只读副本；宿主不访问管理端组件。
+ * 管理端持久存储。框架和已鉴权的本地模块共用版本及逐项冲突规则。
  * @param changed 完整快照或连接状态改变后的通知，由调用方安排线程。
  * @param failed 明确报告读取或发布失败，不将失败解释成空配置。
  * Callers: ConfigClient、ConfigStoreTest。
@@ -36,6 +36,28 @@ internal class ConfigStore(
         const val REVISION = "__toki_revision"
         const val PROTOCOL = "__toki_protocol"
         const val IMPORT_REVISION = "__toki_import_revision"
+    }
+
+    /** Capture the data and per-key clock in the same transaction as manager edits. */
+    @Synchronized fun localHostSnapshot(target: String): android.os.Bundle {
+        check(!host && target in ManualHostAdaptation.packages)
+        val current = snapshot()
+        val clocks = ConfigConflictClock.revisions(local?.all?.get(ConfigConflictClock.KEY_REVISIONS), current.revision)
+        return android.os.Bundle().apply {
+            putInt(PROTOCOL, 1)
+            putLong(REVISION, current.revision)
+            putLong(IMPORT_REVISION, current.importRevision)
+            putString(ConfigConflictClock.KEY_REVISIONS, ConfigConflictClock.encode(clocks))
+            for ((key, value) in current.configuration()) {
+                if (key == ManualHostAdaptation.KEY) {
+                    val request = ManualHostAdaptation.token(value as String, target, "")
+                    if (request.isNotEmpty()) putString(key, ManualHostAdaptation.values(null, target, request).getValue(key) as String)
+                } else when (value) {
+                    is Boolean -> putBoolean(key, value)
+                    is String -> putString(key, value)
+                }
+            }
+        }
     }
 
     /** Host-owned overrides never write into framework read-only preferences. */

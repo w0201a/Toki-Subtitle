@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">פריטי ממשק חדשים</string>
+    <string name="discovery_hint">פריטים שאינם ברשימה המובנית יופיעו כאן לאחר שנטענו ב־TikTok.</string>
+    <string name="discovery_counts">חדשים %1$d · סך הכול %2$d · מוסתרים %3$d</string>
+    <string name="discovery_new">חדש</string>
+    <string name="discovery_mark_seen">סימון התוצאות כנצפו</string>
+    <string name="discovery_profile">פרופיל</string>
+    <string name="discovery_side">סרגל הצד של הסרטון</string>
+    <string name="discovery_custom">גם כללי השיתוף המותאמים אישית מסתירים פריט זה</string>
+</resources>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="toki_settings_title">Toki 設定</string>
+    <string name="toki_settings_intro">依照習慣調整字幕、播放與下載。</string>
+    <string name="toki_category_subtitles">字幕與翻譯</string>
+    <string name="toki_category_subtitles_hint">顯示樣式、字型與雙語順序</string>
+    <string name="toki_category_comments">留言與貼圖</string>
+    <string name="toki_category_comments_hint">留言翻譯、複製與貼圖儲存</string>
+    <string name="toki_category_cleanup">介面淨化</string>
+    <string name="toki_category_cleanup_hint">選擇要隱藏的元件及篩選動態消息</string>
+    <string name="toki_category_playback">播放控制</string>
+    <string name="toki_category_playback_hint">倍速、手勢與直播滑動</string>
+    <string name="toki_category_downloads">下載與離線</string>
+    <string name="toki_category_downloads_hint">影片、儲存位置與離線內容</string>
+    <string name="toki_category_region">國家與地區</string>
+    <string name="toki_category_region_hint">地區、語言及作者位置</string>
+    <string name="toki_category_tools">工具與診斷</string>
+    <string name="toki_category_tools_hint">截圖相容性與功能狀態</string>
+    <string name="toki_more_actions">更多操作</string>
+    <string name="toki_about_title">關於 Toki</string>
+    <string name="toki_tools_open">開啟診斷與功能狀態</string>
+    <string name="toki_ui_section_common">功能設定</string>
+    <string name="host_settings_title">Toki 設定</string>
+    <string name="host_settings_tools">工具與診斷</string>
+    <string name="host_settings_subtitles">字幕設定</string>
+    <string name="host_settings_progress">查看適配進度</string>
+</resources>

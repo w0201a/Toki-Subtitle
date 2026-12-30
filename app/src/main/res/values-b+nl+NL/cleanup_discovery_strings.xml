@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nieuwe interface-elementen</string>
+    <string name="discovery_hint">Elementen die niet in de ingebouwde lijst staan, verschijnen hier zodra TikTok ze laadt.</string>
+    <string name="discovery_counts">Nieuw %1$d · Totaal %2$d · Verborgen %3$d</string>
+    <string name="discovery_new">Nieuw</string>
+    <string name="discovery_mark_seen">Resultaten als bekeken markeren</string>
+    <string name="discovery_profile">Profiel</string>
+    <string name="discovery_side">Zijbalk van de video</string>
+    <string name="discovery_custom">Ook verborgen door aangepaste regels voor het deelmenu</string>
+</resources>

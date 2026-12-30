@@ -16,7 +16,7 @@ internal class CommentRepository(private val context: Context, file: File = File
     data class Work(val account: String, val video: String, val lane: Lane, val item: String,
         val version: String, val target: String, val lease: String, val epoch: Long, val cursor: Long,
         val model: String, val row: OfflineCommentData.Row? = null, val asset: OfflineCommentData.Media? = null, val manualAuthorized:Boolean=false)
-    data class ItemState(val status: String, val detail: String, val retryAt: Long)
+    data class ItemState(val status: String, val detail: String, val retryAt: Long, val registered: Boolean = true)
     data class VideoState(val snapshot: OfflineCommentData.Snapshot, val storedRoots: Int, val storedReplies: Int,
         val translated: Int, val translatable: Int, val mediaReady: Int, val mediaTotal: Int,
         val phase: String, val reason: String, val paused: Boolean, val networkAuthorized: Boolean,
@@ -29,6 +29,19 @@ internal class CommentRepository(private val context: Context, file: File = File
         data class Translate(val comment: String) : Command()
     }
     companion object {
+        // The wake timer and both claim queries must agree, including when background work is enabled.
+        private const val MANUAL_TEXT = "(t.lane='TRANSLATION' AND t.manual=1)"
+        // Fixed SQL fragments only. A single-row request must never borrow a background grant.
+        private fun mayRun(access: CommentNetworkAccess): String {
+            val video = when {
+                access.background && access.manual -> "(v.cache_enrolled=1 OR v.authorized=1)"
+                access.background -> "v.cache_enrolled=1"
+                access.manual -> "v.authorized=1"
+                else -> return "0"
+            }
+            val batch = "(v.paused=0 AND t.manual=0 AND $video)"
+            return if (access.manual) "($MANUAL_TEXT OR $batch)" else batch
+        }
         private var shared: CommentRepository? = null
         @Synchronized fun get(context: Context): CommentRepository = shared ?: CommentRepository(context.applicationContext).also { shared = it }
         fun hash(text: String): String = DigestHex.encode(MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)))
@@ -63,6 +76,9 @@ internal class CommentRepository(private val context: Context, file: File = File
         db.execSQL("CREATE TABLE IF NOT EXISTS tasks(account TEXT,video TEXT,lane TEXT,item TEXT,version TEXT,target TEXT,status TEXT NOT NULL DEFAULT 'pending',attempts INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0,lease TEXT NOT NULL DEFAULT '',detail TEXT NOT NULL DEFAULT '',eligible INTEGER NOT NULL DEFAULT 1,turn INTEGER NOT NULL DEFAULT 0,manual INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(account,video,lane,item,version,target))")
         db.execSQL("CREATE TABLE IF NOT EXISTS lane_turns(account TEXT,video TEXT,lane TEXT,ticket INTEGER NOT NULL,PRIMARY KEY(account,video,lane))")
         // Additive only: retain every old cursor, terminal and cached row during upgrade.
+        // Preserve the existing queue. New read-only registrations explicitly start unenrolled.
+        if (query("PRAGMA table_info(videos)").none { it["name"] == "cache_enrolled" })
+            db.execSQL("ALTER TABLE videos ADD COLUMN cache_enrolled INTEGER NOT NULL DEFAULT 1")
         if(query("PRAGMA table_info(streams)").none { it["name"]=="detail" })
             db.execSQL("ALTER TABLE streams ADD COLUMN detail TEXT NOT NULL DEFAULT ''")
         db.execSQL("CREATE TABLE IF NOT EXISTS migration(folder TEXT PRIMARY KEY,stamp TEXT NOT NULL,errors INTEGER NOT NULL DEFAULT 0)")
@@ -95,6 +111,12 @@ internal class CommentRepository(private val context: Context, file: File = File
             exec("UPDATE scope_stats SET incomplete=1 WHERE EXISTS(SELECT 1 FROM migration_scopes s JOIN migration m ON m.folder=s.checkpoint WHERE s.account=scope_stats.account AND s.video=scope_stats.video AND m.errors>0)")
             db.version=5
         }
+        if (db.version < 6) transaction {
+            // Earlier builds left manual flags behind on pause. Never reactivate a pre-pause request.
+            exec("""UPDATE tasks SET manual=0 WHERE manual=1 AND EXISTS(
+                SELECT 1 FROM videos v WHERE v.account=tasks.account AND v.video=tasks.video AND v.paused=1)""")
+            db.version=6
+        }
     }
     private fun query(sql: String, vararg args: String): List<Map<String,String>> = db.rawQuery(sql,args).use { c ->
         val out=mutableListOf<Map<String,String>>();while(c.moveToNext()) out+=c.columnNames.indices.associate { c.getColumnName(it) to (c.getString(it)?:"") };out }
@@ -108,12 +130,13 @@ internal class CommentRepository(private val context: Context, file: File = File
     }
     @Synchronized fun accounts(): List<String> = query("SELECT DISTINCT account FROM videos").map { it.getValue("account") }
     @Synchronized fun videos(account:String): List<String> = query("SELECT video FROM videos WHERE account=? ORDER BY rowid",account).map { it.getValue("video") }
-    @Synchronized fun register(account:String,video:String,model:String,quotas:OfflineCommentBudget.Quotas,target:String,authorized:Boolean=false) {
+    @Synchronized fun register(account:String,video:String,model:String,quotas:OfflineCommentBudget.Quotas,target:String,authorized:Boolean=false,verifyMedia:Boolean=false,
+        enrollForCache: Boolean = true) {
         transaction {
-            exec("INSERT OR IGNORE INTO videos(account,video) VALUES(?,?)",account,video)
+            exec("INSERT OR IGNORE INTO videos(account,video,cache_enrolled) VALUES(?,?,?)",account,video,if(enrollForCache) 1 else 0)
             val old=video(account,video)!!
-            exec("UPDATE videos SET model=CASE WHEN ?='' THEN model ELSE ? END,root_limit=?,reply_limit=?,thread_limit=?,target=?,authorized=MAX(authorized,?) WHERE account=? AND video=?",
-                model,model,quotas.comments,quotas.replies,quotas.perThread,target,if(authorized)1 else 0,account,video)
+            exec("UPDATE videos SET model=CASE WHEN ?='' THEN model ELSE ? END,root_limit=?,reply_limit=?,thread_limit=?,target=?,authorized=MAX(authorized,?),cache_enrolled=MAX(cache_enrolled,?) WHERE account=? AND video=?",
+                model,model,quotas.comments,quotas.replies,quotas.perThread,target,if(authorized)1 else 0,if(enrollForCache)1 else 0,account,video)
             if(old.getValue("root_limit").toInt()!=quotas.comments || old.getValue("reply_limit").toInt()!=quotas.replies || old.getValue("thread_limit").toInt()!=quotas.perThread)
                 exec("UPDATE streams SET terminal='' WHERE account=? AND video=? AND terminal='quota'",account,video)
             for(lane in Lane.entries) {
@@ -121,7 +144,7 @@ internal class CommentRepository(private val context: Context, file: File = File
                 exec("INSERT OR IGNORE INTO lane_turns(account,video,lane,ticket) VALUES(?,?,?,?)",account,video,lane.name,next)
             }
             exec("INSERT OR IGNORE INTO streams(account,video,root) VALUES(?,?,'')",account,video)
-            reconcile(account,video)
+            reconcile(account,video,verifyMedia)
         };emit(account,video)
     }
     private fun migrationErrors(a:String,v:String):Int = query("SELECT COALESCE(SUM(m.errors),0) errors FROM migration_scopes s JOIN migration m ON m.folder=s.checkpoint WHERE s.account=? AND s.video=?",a,v)
@@ -146,16 +169,24 @@ internal class CommentRepository(private val context: Context, file: File = File
         exec("UPDATE tasks SET eligible=1 WHERE account=? AND video=? AND lane=? AND item=? AND version=? AND target=?",a,v,lane.name,item,version,target)
     }
     /** Reconciliation never removes historical facts or tasks. Only the selected scope is made executable. */
-    private fun reconcile(a:String,v:String) {
+    private fun reconcile(a:String,v:String,verifyMedia:Boolean=false) {
         val info=video(a,v)?:return;val scope=selected(a,v);val q=quotas(info);val target=info.getValue("target")
+        val media=scope.flatMap{it.media}.distinctBy{it.id}
+        val saved=query("SELECT id FROM assets WHERE account=? AND video=? AND ready=1",a,v).mapTo(hashSetOf()){it.getValue("id")}
         exec("UPDATE tasks SET eligible=0 WHERE account=? AND video=?",a,v)
+        for(m in media) {
+            // Check files only on an explicit open or repair, never on every page or status read.
+            if(verifyMedia && m.id in saved && OfflineCommentMediaStore.file(context,a,v,m)==null) {
+                saved.remove(m.id)
+                exec("UPDATE assets SET ready=0 WHERE account=? AND video=? AND id=?",a,v,m.id)
+                exec("UPDATE tasks SET status='pending',attempts=0,retry_at=0,detail='' WHERE account=? AND video=? AND lane='MEDIA' AND item=? AND status='done'",a,v,m.id)
+            }
+            if(m.id !in saved) task(a,v,Lane.MEDIA,m.id)
+        }
+        val replyIndex = q.indexReplies(scope)
         for(r in scope) {
             if(needsTranslation(r) && r.translation.isNullOrBlank() && !r.sourceTruncated) task(a,v,Lane.TRANSLATION,r.id,hash(r.source),target)
-            for(m in r.media) {
-                val ready=query("SELECT ready FROM assets WHERE account=? AND video=? AND id=?",a,v,m.id).firstOrNull()?.get("ready")=="1"
-                if(!ready) task(a,v,Lane.MEDIA,m.id)
-            }
-            if(r.parentId.isBlank() && r.replyCount>q.threadCount(scope,r.id))
+            if(r.parentId.isBlank() && r.replyCount>replyIndex.threadCount(r.id))
                 exec("INSERT OR IGNORE INTO streams(account,video,root) VALUES(?,?,?)",a,v,r.id)
         }
         val roots=scope.filter { it.parentId.isBlank() }.associateBy { it.id }
@@ -163,23 +194,22 @@ internal class CommentRepository(private val context: Context, file: File = File
         // active means that this selected root still needs reply coverage in the current scope.
         // An old failed thread cannot block a fulfilled total/per-thread quota; its facts stay intact.
         roots.keys.forEach { root -> exec("INSERT OR REPLACE INTO scope_roots VALUES(?,?,?,?)",
-            a,v,root,if(q.acceptsReplies(scope,root))1 else 0) }
+            a,v,root,if(replyIndex.acceptsReplies(root))1 else 0) }
         val verifiedRoots=query("SELECT id FROM comments WHERE account=? AND video=? AND verified=1",a,v).mapTo(hashSetOf()){it.getValue("id")}
         for(s in query("SELECT * FROM streams WHERE account=? AND video=?",a,v)) {
             val root=s.getValue("root");val terminal=s.getValue("terminal")
-            val capped=if(root.isBlank()) q.rootCount(scope)>=q.comments && roots.keys.all { it in verifiedRoots } else !q.acceptsReplies(scope,root)
+            val capped=if(root.isBlank()) q.rootCount(scope)>=q.comments && roots.keys.all { it in verifiedRoots } else !replyIndex.acceptsReplies(root)
             if(capped && terminal.isBlank()) exec("UPDATE streams SET terminal='quota' WHERE account=? AND video=? AND root=?",a,v,root)
             if(!capped && terminal.isBlank() && (root.isBlank() || root in roots)) {
                 task(a,v,Lane.SOURCE,root)
                 exec("UPDATE tasks SET status='pending' WHERE account=? AND video=? AND lane='SOURCE' AND item=? AND status='done'",a,v,root)
             }
         }
+        exec("UPDATE tasks SET manual=0 WHERE account=? AND video=? AND eligible=0 AND manual=1",a,v)
         val validTokens=query("SELECT lease FROM tasks WHERE account=? AND video=? AND eligible=1 AND status='running'",a,v).mapTo(hashSetOf()){it.getValue("lease")}
         liveLeases.entries.removeIf{it.value.account==a&&it.value.video==v&&it.key !in validTokens}
         exec("UPDATE tasks SET status='pending',lease='' WHERE account=? AND video=? AND eligible=0 AND status='running'",a,v)
         val text=scope.filter{needsTranslation(it)&&!it.sourceTruncated}
-        val media=scope.flatMap{it.media}.distinctBy{it.id}
-        val saved=query("SELECT id FROM assets WHERE account=? AND video=? AND ready=1",a,v).mapTo(hashSetOf()){it.getValue("id")}
         exec("INSERT OR REPLACE INTO scope_stats VALUES(?,?,?,?,?,?,?,?)",a,v,scope.size,text.size,text.count{!it.translation.isNullOrBlank()},media.size,media.count{it.id in saved},if(migrationErrors(a,v)>0||scope.any{it.sourceTruncated||!it.mediaKnown}||q.rootCount(scope)<q.comments)1 else 0)
     }
     private fun ingest(a:String,v:String,page:OfflineCommentData.Snapshot,root:String,verified:Boolean=true) {
@@ -187,6 +217,8 @@ internal class CommentRepository(private val context: Context, file: File = File
         exec("UPDATE videos SET total=MAX(total,?) WHERE account=? AND video=?",if(root.isBlank())page.total else 0,a,v)
         var ordinal=query("SELECT COALESCE(MAX(ordinal),0) n FROM comments WHERE account=? AND video=?",a,v).single().getValue("n").toLong()
         for(incoming in page.rows) {
+            // A reply page may echo its parent. Never turn the root into its own child.
+            if(root.isNotBlank() && incoming.id==root) continue
             val r=if(root.isNotBlank()&&incoming.parentId.isBlank())incoming.copy(parentId=root,depth=1) else incoming
             val old=query("SELECT payload FROM comments WHERE account=? AND video=? AND id=?",a,v,r.id).singleOrNull()?.let { row(it.getValue("payload")) }
             val merged=if(old?.source==r.source)r.copy(media=(r.media+old.media).distinctBy { it.id }.take(12),mediaKnown=r.mediaKnown||old.mediaKnown,replyCount=maxOf(r.replyCount,old.replyCount)) else r
@@ -228,7 +260,7 @@ internal class CommentRepository(private val context: Context, file: File = File
             if(account==HostOfflineComments.LOCAL_SCOPE)OfflineCommentMediaStore.referenceLegacy(context,account,v,legacy)
             transaction {
                 val model=try { File(folder,"model.json").readText() } catch(_:Exception) { "" }
-                register(account,v,model,quotas(v),target)
+                register(account,v,model,quotas(v),target,enrollForCache=false)
                 var errors=0;val pages=index.optJSONObject("pages")?:JSONObject()
                 val names=pages.keys().asSequence().toList().sortedWith(compareBy<String>{pages.getJSONObject(it).optString("root")}.thenBy{pages.getJSONObject(it).optLong("cursor")})
                 for(name in names) try {
@@ -268,7 +300,7 @@ internal class CommentRepository(private val context: Context, file: File = File
         OfflineCommentMediaStore.referenceLegacy(context,scope,v,old)
         transaction {
             if(OfflineCommentLimitOverrides.savedLimit(context,scope,v)==null)OfflineCommentLimitOverrides.savedLimit(context,old,v)?.let{OfflineCommentLimitOverrides.set(context,scope,v,it)}
-            register(scope,v,info.getValue("model"),quotas(info),info.getValue("target"))
+            register(scope,v,info.getValue("model"),quotas(info),info.getValue("target"),enrollForCache=false)
             val source=rows(old,v)
             ingest(scope,v,OfflineCommentData.Snapshot(scope,v,0,source,info.getValue("total").toLong(),false,false),"",false)
             exec("INSERT OR IGNORE INTO translations SELECT ?,video,id,source_hash,target,text FROM translations WHERE account=? AND video=?",scope,old,v)
@@ -285,13 +317,42 @@ internal class CommentRepository(private val context: Context, file: File = File
             exec("INSERT OR REPLACE INTO migration VALUES(?,'imported',0)",marker)
         };emit(scope,v)
     }
+    private fun Map<String, String>.hasBatch() = this["cache_enrolled"] == "1" || this["authorized"] == "1"
+
+    // Both the reader and the dashboard describe registered work, not transient connectivity.
+    private fun Map<String, String>.queuePhase(
+        running: Boolean, prepared: Boolean, partial: Boolean, single: Boolean, retry: Boolean
+    ): String = when {
+        this["paused"] == "1" -> "paused"
+        running -> "running"
+        prepared -> if (partial) "partial" else "ready"
+        !hasBatch() && !single -> "local"
+        retry -> "retry"
+        else -> "queued"
+    }
+
     /** Diagnostics and wake scheduling never decode comment bodies or scan every video under the repository monitor. */
-    @Synchronized fun progressCounts(account:String):Map<String,Int> {
-        val states=query("""SELECT v.video,v.paused,COALESCE(z.rows,0) rows,COALESCE(z.text_total,0) text_total,COALESCE(z.text_ready,0) text_ready,
+    @JvmOverloads
+    @Synchronized fun progressCounts(
+        account: String, access: CommentNetworkAccess = CommentNetworkAccess.NONE
+    ): Map<String, Int> {
+        // Do not count local placeholders, paused batches or retry timers as network blocks.
+        // A single request and a batch in one video can require different grants.
+        val registered = mayRun(CommentNetworkAccess(background = true, manual = true))
+        val permitted = mayRun(access)
+        val blocked = if (access.background && access.manual) "0" else """
+            v.paused=0 AND EXISTS(SELECT 1 FROM tasks t
+                WHERE t.account=v.account AND t.video=v.video AND t.eligible=1
+                AND t.status IN ('pending','retry') AND $registered AND NOT ($permitted))
+        """
+        val states=query("""SELECT v.video,v.paused,v.authorized,v.cache_enrolled,COALESCE(z.rows,0) rows,COALESCE(z.text_total,0) text_total,COALESCE(z.text_ready,0) text_ready,
             COALESCE(z.media_total,0) media_total,COALESCE(z.media_ready,0) media_ready,COALESCE(z.incomplete,0) incomplete,
             (SELECT COUNT(*) FROM streams s WHERE s.account=v.account AND s.video=v.video AND (s.root='' OR EXISTS(SELECT 1 FROM scope_roots sr WHERE sr.account=s.account AND sr.video=s.video AND sr.id=s.root AND sr.active=1))) stream_count,
             (SELECT COUNT(*) FROM streams s WHERE s.account=v.account AND s.video=v.video AND s.terminal='' AND (s.root='' OR EXISTS(SELECT 1 FROM scope_roots sr WHERE sr.account=s.account AND sr.video=s.video AND sr.id=s.root AND sr.active=1))) open_streams,
             (SELECT COUNT(*) FROM streams s WHERE s.account=v.account AND s.video=v.video AND s.terminal='incomplete' AND (s.root='' OR EXISTS(SELECT 1 FROM scope_roots sr WHERE sr.account=s.account AND sr.video=s.video AND sr.id=s.root AND sr.active=1))) partial_streams,
+            ($blocked) network_blocked,
+            EXISTS(SELECT 1 FROM tasks t WHERE t.account=v.account AND t.video=v.video AND t.eligible=1
+                AND $MANUAL_TEXT AND t.status IN ('pending','retry')) single_request,
             (SELECT COUNT(*) FROM tasks t WHERE t.account=v.account AND t.video=v.video AND t.eligible=1 AND t.status='running') running,
             (SELECT COUNT(*) FROM tasks t WHERE t.account=v.account AND t.video=v.video AND t.eligible=1 AND t.status='retry') retry
             FROM videos v LEFT JOIN scope_stats z ON z.account=v.account AND z.video=v.video WHERE v.account=?""",account)
@@ -299,22 +360,31 @@ internal class CommentRepository(private val context: Context, file: File = File
         fun Map<String,String>.sourceDone()=n("stream_count")>0&&n("open_streams")==0
         fun Map<String,String>.prepared()=sourceDone()&&n("text_total")==n("text_ready")&&n("media_total")==n("media_ready")
         fun Map<String,String>.partial()=n("incomplete")>0||n("partial_streams")>0
+        val phases = states.groupingBy { row ->
+            row.queuePhase(row.n("running") > 0, row.prepared(), row.partial(),
+                row.n("single_request") > 0, row.n("retry") > 0)
+        }.eachCount()
         return mapOf("videos" to states.size,"originals" to states.count{it.n("rows")>0},"sourcesReady" to states.count{it.sourceDone()},
-            "mediaReady" to states.count{it.n("stream_count")>0&&it.n("media_total")==it.n("media_ready")},
-            "ready" to states.count{it["paused"]!="1"&&it.n("running")==0&&it.prepared()&&!it.partial()},
-            "partial" to states.count{it["paused"]!="1"&&it.n("running")==0&&it.prepared()&&it.partial()},
-            "retrying" to states.count{it["paused"]!="1"&&it.n("retry")>0},
-            "queued" to states.count{it["paused"]!="1"&&it.n("running")==0&&!it.prepared()&&it.n("retry")==0})
+            "mediaReady" to states.count{it.sourceDone()&&it.n("media_total")==it.n("media_ready")},
+            "paused" to (phases["paused"] ?: 0), "running" to (phases["running"] ?: 0),
+            "ready" to (phases["ready"] ?: 0), "partial" to (phases["partial"] ?: 0),
+            "retrying" to (phases["retry"] ?: 0), "queued" to (phases["queued"] ?: 0),
+            "localOnly" to (phases["local"] ?: 0),
+            "networkBlocked" to states.count { it.n("network_blocked") > 0 })
     }
-    @Synchronized fun nextDelay(account:String,lane:Lane,now:Long,backgroundAllowed:Boolean):Long? {
-        val time=query("""SELECT MIN((SELECT MIN(t.retry_at) FROM tasks t WHERE t.account=q.account AND t.video=q.video AND t.lane=q.lane AND t.eligible=1 AND t.status IN ('pending','retry') AND (v.authorized=1 OR t.manual=1 OR ?='1'))) due
-            FROM lane_turns q JOIN videos v ON v.account=q.account AND v.video=q.video WHERE q.account=? AND q.lane=? AND v.paused=0 AND v.model<>'' AND NOT EXISTS(SELECT 1 FROM tasks flight WHERE flight.account=q.account AND flight.video=q.video AND flight.lane=q.lane AND flight.status='running')""",if(backgroundAllowed)"1"else"0",account,lane.name).single()["due"]?.toLongOrNull()?:return null
+    @Synchronized fun nextDelay(account:String,lane:Lane,now:Long,access:CommentNetworkAccess):Long? {
+        if (!access.available) return null
+        val allowed = mayRun(access)
+        val time=query("""SELECT MIN((SELECT MIN(t.retry_at) FROM tasks t WHERE t.account=q.account AND t.video=q.video AND t.lane=q.lane AND t.eligible=1 AND t.status IN ('pending','retry') AND $allowed)) due
+            FROM lane_turns q JOIN videos v ON v.account=q.account AND v.video=q.video WHERE q.account=? AND q.lane=? AND v.model<>'' AND NOT EXISTS(SELECT 1 FROM tasks flight WHERE flight.account=q.account AND flight.video=q.video AND flight.lane=q.lane AND flight.status='running')""",account,lane.name).single()["due"]?.toLongOrNull()?:return null
         return (time-now).coerceAtLeast(250)
     }
-    @Synchronized fun claim(account:String,lane:Lane,now:Long,backgroundAllowed:Boolean): Work? = transaction {
+    @Synchronized fun claim(account:String,lane:Lane,now:Long,access:CommentNetworkAccess): Work? = transaction {
+        if (!access.available) return@transaction null
+        val allowed = mayRun(access)
         // Select the fair VIDEO first, then one due item in that video; never sort the entire backlog.
-        val selected=query("""SELECT q.video FROM lane_turns q JOIN videos v ON v.account=q.account AND v.video=q.video WHERE q.account=? AND q.lane=? AND v.paused=0 AND v.model<>'' AND NOT EXISTS(SELECT 1 FROM tasks flight WHERE flight.account=q.account AND flight.video=q.video AND flight.lane=q.lane AND flight.status='running') AND EXISTS(SELECT 1 FROM tasks t WHERE t.account=q.account AND t.video=q.video AND t.lane=q.lane AND t.eligible=1 AND t.status IN ('pending','retry') AND t.retry_at<=? AND (v.authorized=1 OR t.manual=1 OR ?='1')) ORDER BY q.ticket LIMIT 1""",account,lane.name,now.toString(),if(backgroundAllowed)"1"else"0").firstOrNull()?.get("video")?:return@transaction null
-        val t=query("""SELECT t.*,v.epoch,v.model,s.cursor FROM tasks t JOIN videos v ON v.account=t.account AND v.video=t.video LEFT JOIN streams s ON s.account=t.account AND s.video=t.video AND s.root=t.item WHERE t.account=? AND t.video=? AND t.lane=? AND t.eligible=1 AND t.status IN ('pending','retry') AND t.retry_at<=? AND (v.authorized=1 OR t.manual=1 OR ?='1') ORDER BY CASE WHEN t.lane='SOURCE' AND ((t.item='' AND v.source_reply=0) OR (t.item<>'' AND v.source_reply=1)) THEN 0 ELSE 1 END,t.turn,t.rowid LIMIT 1""",account,selected,lane.name,now.toString(),if(backgroundAllowed)"1"else"0").firstOrNull()?:return@transaction null
+        val selected=query("""SELECT q.video FROM lane_turns q JOIN videos v ON v.account=q.account AND v.video=q.video WHERE q.account=? AND q.lane=? AND v.model<>'' AND NOT EXISTS(SELECT 1 FROM tasks flight WHERE flight.account=q.account AND flight.video=q.video AND flight.lane=q.lane AND flight.status='running') AND EXISTS(SELECT 1 FROM tasks t WHERE t.account=q.account AND t.video=q.video AND t.lane=q.lane AND t.eligible=1 AND t.status IN ('pending','retry') AND t.retry_at<=? AND $allowed) ORDER BY q.ticket LIMIT 1""",account,lane.name,now.toString()).firstOrNull()?.get("video")?:return@transaction null
+        val t=query("""SELECT t.*,v.epoch,v.model,v.cache_enrolled,s.cursor FROM tasks t JOIN videos v ON v.account=t.account AND v.video=t.video LEFT JOIN streams s ON s.account=t.account AND s.video=t.video AND s.root=t.item WHERE t.account=? AND t.video=? AND t.lane=? AND t.eligible=1 AND t.status IN ('pending','retry') AND t.retry_at<=? AND $allowed ORDER BY CASE WHEN t.lane='SOURCE' AND ((t.item='' AND v.source_reply=0) OR (t.item<>'' AND v.source_reply=1)) THEN 0 ELSE 1 END,t.turn,t.rowid LIMIT 1""",account,selected,lane.name,now.toString()).firstOrNull()?:return@transaction null
         val v=t.getValue("video");val item=t.getValue("item");val token=UUID.randomUUID().toString()
         val next=query("SELECT COALESCE(MAX(ticket),0)+1 n FROM lane_turns WHERE account=? AND lane=?",account,lane.name).single().getValue("n").toLong()
         exec("UPDATE lane_turns SET ticket=? WHERE account=? AND video=? AND lane=?",next,account,v,lane.name)
@@ -325,11 +395,10 @@ internal class CommentRepository(private val context: Context, file: File = File
         val row=if(lane==Lane.TRANSLATION)query("SELECT payload FROM comments WHERE account=? AND video=? AND id=? AND source_hash=?",account,v,item,t.getValue("version"))
             .singleOrNull()?.let { row(it.getValue("payload")) } else null
         val asset=if(lane==Lane.MEDIA)query("SELECT payload FROM assets WHERE account=? AND video=? AND id=?",account,v,item).singleOrNull()?.let { asset(it.getValue("payload")) } else null
-        Work(account,v,lane,item,t.getValue("version"),t.getValue("target"),token,t.getValue("epoch").toLong(),t["cursor"]?.toLongOrNull()?:0,t.getValue("model"),row,asset,t.getValue("manual")=="1"||video(account,v)?.get("authorized")=="1").also{liveLeases[token]=it}
+        val manual = t["manual"] == "1" || !access.background || t["cache_enrolled"] != "1"
+        Work(account,v,lane,item,t.getValue("version"),t.getValue("target"),token,t.getValue("epoch").toLong(),t["cursor"]?.toLongOrNull()?:0,t.getValue("model"),row,asset,manual).also{liveLeases[token]=it}
     }.also { if(it!=null)emit(it.account,it.video) }
-    @Synchronized fun authorized(w:Work):Boolean = video(w.account,w.video)?.get("authorized")=="1" ||
-        query("SELECT manual FROM tasks WHERE lease=?",w.lease).firstOrNull()?.get("manual")=="1"
-    @Synchronized fun active(w:Work):Boolean = query("SELECT t.lease FROM tasks t JOIN videos v ON v.account=t.account AND v.video=t.video WHERE t.account=? AND t.video=? AND t.lane=? AND t.item=? AND t.version=? AND t.target=? AND t.status='running' AND t.eligible=1 AND v.epoch=? AND v.paused=0",w.account,w.video,w.lane.name,w.item,w.version,w.target,w.epoch.toString()).firstOrNull()?.get("lease")==w.lease
+    @Synchronized fun active(w:Work):Boolean = query("SELECT t.lease FROM tasks t JOIN videos v ON v.account=t.account AND v.video=t.video WHERE t.account=? AND t.video=? AND t.lane=? AND t.item=? AND t.version=? AND t.target=? AND t.status='running' AND t.eligible=1 AND v.epoch=? AND (v.paused=0 OR $MANUAL_TEXT)",w.account,w.video,w.lane.name,w.item,w.version,w.target,w.epoch.toString()).firstOrNull()?.get("lease")==w.lease
     private fun finish(w:Work,status:String,detail:String="",retry:Long=0,attempts:Int=0) {
         liveLeases.remove(w.lease)
         exec("UPDATE tasks SET status=?,detail=?,retry_at=?,attempts=?,lease='' WHERE account=? AND video=? AND lane=? AND item=? AND version=? AND target=? AND lease=?",status,detail,retry,attempts,w.account,w.video,w.lane.name,w.item,w.version,w.target,w.lease)
@@ -379,31 +448,53 @@ internal class CommentRepository(private val context: Context, file: File = File
         emit(w.account,w.video);return true
     }
     @Synchronized fun commitMedia(w:Work):Boolean {
-        if(!active(w)||w.asset==null||OfflineCommentMediaStore.file(context,w.account,w.video,w.asset)==null)return false
-        transaction { exec("UPDATE assets SET ready=1,detail='' WHERE account=? AND video=? AND id=?",w.account,w.video,w.item);finish(w,"done");reconcile(w.account,w.video) };emit(w.account,w.video);return true
+        if (w.lane != Lane.MEDIA || w.asset == null || w.asset.id != w.item || !active(w)) return false
+        if (OfflineCommentMediaStore.file(context, w.account, w.video, w.asset) == null) return false
+        // A current lease is for one distinct, selected asset. Completing it changes
+        // neither the comment selection nor other in-flight media, text or source tasks.
+        transaction {
+            exec("UPDATE assets SET ready=1,detail='' WHERE account=? AND video=? AND id=?", w.account, w.video, w.item)
+            finish(w, "done")
+            exec("UPDATE tasks SET eligible=0,manual=0 WHERE account=? AND video=? AND lane='MEDIA' AND item=? AND version=? AND target=?",
+                w.account, w.video, w.item, w.version, w.target)
+            exec("UPDATE scope_stats SET media_ready=MIN(media_total,media_ready+1) WHERE account=? AND video=?", w.account, w.video)
+        }
+        emit(w.account, w.video)
+        return true
     }
     @Synchronized fun fail(w:Work,error:Throwable,now:Long) {
         if(!active(w)) { release(w);return }
-        val attempts=query("SELECT attempts FROM tasks WHERE lease=?",w.lease).single().getValue("attempts").toInt()+1
+        val attempts=query("SELECT attempts FROM tasks WHERE account=? AND video=? AND lane=? AND item=? AND version=? AND target=? AND lease=?",w.account,w.video,w.lane.name,w.item,w.version,w.target,w.lease).single().getValue("attempts").toInt()+1
         val detail=OfflineCommentRequestFailure.describe(w.lane.name.lowercase(),error)
-        finish(w,"retry",detail,now+OfflineCommentWorkPlan.retryDelay(attempts),attempts);emit(w.account,w.video)
+        transaction {
+            // A single explicit attempt on a paused video must not start a background retry loop.
+            if (w.lane == Lane.TRANSLATION && video(w.account,w.video)?.get("paused") == "1")
+                exec("UPDATE tasks SET manual=0 WHERE account=? AND video=? AND lane=? AND item=? AND version=? AND target=? AND lease=?",w.account,w.video,w.lane.name,w.item,w.version,w.target,w.lease)
+            finish(w,"retry",detail,now+OfflineCommentWorkPlan.retryDelay(attempts),attempts)
+        }
+        emit(w.account,w.video)
     }
     @Synchronized fun release(w:Work) { finish(w,"pending");emit(w.account,w.video) }
     @Synchronized fun submitCommand(account:String,video:String,command:Command) {
         transaction {
             when(command) {
-                Command.Pause -> { liveLeases.entries.removeIf{it.value.account==account&&it.value.video==video};exec("UPDATE videos SET paused=1,epoch=epoch+1 WHERE account=? AND video=?",account,video);exec("UPDATE tasks SET status='pending',lease='' WHERE account=? AND video=? AND status='running'",account,video) }
+                Command.Pause -> {
+                    liveLeases.entries.removeIf { it.value.account==account && it.value.video==video }
+                    exec("UPDATE videos SET paused=1,epoch=epoch+1 WHERE account=? AND video=?",account,video)
+                    exec("""UPDATE tasks SET manual=0,lease='',status=CASE WHEN status='running' THEN 'pending' ELSE status END
+                        WHERE account=? AND video=? AND (manual=1 OR status='running')""",account,video)
+                }
                 Command.Prepare,Command.Resume -> exec("UPDATE videos SET paused=0,authorized=1 WHERE account=? AND video=?",account,video)
                 Command.Retry -> {
                     exec("UPDATE videos SET paused=0,authorized=1 WHERE account=? AND video=?",account,video)
                     exec("UPDATE tasks SET status='pending',retry_at=0,detail='' WHERE account=? AND video=? AND status='retry'",account,video)
                     exec("UPDATE streams SET terminal='',no_growth=0 WHERE account=? AND video=? AND terminal='incomplete'",account,video)
                 }
-                is Command.Translate -> { /* Enqueue the video's missing text without bypassing the fair lane. */
-                    exec("UPDATE videos SET paused=0 WHERE account=? AND video=?",account,video)
+                is Command.Translate -> {
                     exec("UPDATE tasks SET manual=1,retry_at=0,detail='',status=CASE WHEN status='retry' THEN 'pending' ELSE status END WHERE account=? AND video=? AND lane='TRANSLATION' AND item=? AND eligible=1",account,video,command.comment)
                 }
-            };reconcile(account,video)
+            }
+            reconcile(account,video,verifyMedia=command==Command.Prepare || command==Command.Resume || command==Command.Retry)
         };emit(account,video)
     }
     /** Invalidates future writes, without deleting any cache, in response to a host clear/account barrier. */
@@ -419,18 +510,32 @@ internal class CommentRepository(private val context: Context, file: File = File
     @Synchronized fun readVideo(account:String,video:String):VideoState? {
         val info=video(account,video)?:return null;val all=rows(account,video);val scope=quotas(info).select(CommentPageMerge.ordered(all))
         val work=query("SELECT * FROM tasks WHERE account=? AND video=? AND eligible=1",account,video)
-        fun states(lane:Lane)=work.filter { it["lane"]==lane.name }.associate { it.getValue("item") to ItemState(it.getValue("status"),it.getValue("detail"),it.getValue("retry_at").toLong()) }
+        val batch = info.hasBatch()
+        fun states(lane: Lane) = work.filter { it["lane"] == lane.name }.associate {
+            it.getValue("item") to ItemState(
+                it.getValue("status"), it.getValue("detail"), it.getValue("retry_at").toLong(),
+                registered = batch || it["manual"] == "1"
+            )
+        }
         val text=scope.filter { needsTranslation(it)&&!it.sourceTruncated };val translated=text.count { !it.translation.isNullOrBlank() }
         val assets=scope.flatMap{it.media}.distinctBy{it.id};val ready=assets.count { m -> query("SELECT ready FROM assets WHERE account=? AND video=? AND id=?",account,video,m.id).firstOrNull()?.get("ready")=="1" }
         val streams=query("SELECT * FROM streams WHERE account=? AND video=?",account,video)
         val rootIds=scope.filter { it.parentId.isBlank() }.mapTo(hashSetOf()){it.id}
         val limits=quotas(info)
+        val replyIndex = limits.indexReplies(scope)
         val relevant=streams.filter { stream -> val root=stream.getValue("root")
-            root.isBlank()||root in rootIds&&limits.acceptsReplies(scope,root) }
+            root.isBlank()||root in rootIds&&replyIndex.acceptsReplies(root) }
         val sourceDone=relevant.isNotEmpty()&&relevant.all { it.getValue("terminal").isNotBlank() }
         val errors=migrationErrors(account,video)
         val incomplete=errors>0||relevant.any { it["terminal"]=="incomplete" }||scope.any{it.sourceTruncated||!it.mediaKnown}||quotas(info).rootCount(scope)<quotas(info).comments
-        val phase=when { info["paused"]=="1"->"paused";work.any{it["status"]=="running"}->"running";sourceDone&&translated==text.size&&ready==assets.size->if(incomplete)"partial" else "ready";work.any{it["status"]=="retry"}->"retry";else->"queued" }
+        val phase = info.queuePhase(
+            running = work.any { it["status"] == "running" },
+            prepared = sourceDone && translated == text.size && ready == assets.size,
+            partial = incomplete,
+            single = work.any { it["lane"] == "TRANSLATION" && it["manual"] == "1" &&
+                (it["status"] == "pending" || it["status"] == "retry") },
+            retry = work.any { it["status"] == "retry" }
+        )
         val reasons=mutableListOf<String>()
         if(errors>0)reasons+="migration_errors:$errors"
         val roots=limits.rootCount(scope)
@@ -443,7 +548,7 @@ internal class CommentRepository(private val context: Context, file: File = File
             }
             if(detail !in reasons)reasons+=detail
         }
-        val reason=when { reasons.isNotEmpty()->reasons.joinToString(";");relevant.any{it["terminal"]=="quota"}->"quota";sourceDone->"server_ended";else->"fetching" }
+        val reason=when { phase=="local"->"local";reasons.isNotEmpty()->reasons.joinToString(";");relevant.any{it["terminal"]=="quota"}->"quota";sourceDone->"server_ended";else->"fetching" }
         return VideoState(OfflineCommentData.Snapshot(account,video,System.currentTimeMillis(),scope,info.getValue("total").toLong(),!sourceDone,incomplete),all.count{it.parentId.isBlank()},all.count{it.parentId.isNotBlank()},translated,text.size,ready,assets.size,phase,reason,info["paused"]=="1",info["authorized"]=="1",states(Lane.TRANSLATION),states(Lane.MEDIA),errors)
     }
     @Synchronized override fun close() { liveLeases.clear();db.close() }

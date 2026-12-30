@@ -47,7 +47,8 @@ object ConfigArchive {
         require(root.get("version") is Int && root.getInt("version") == VERSION) { "不支持的配置文件版本" }
         val data = root.get("values")
         require(data is JSONObject) { "values 必须为配置对象" }
-        return validate(data.keys().asSequence().associateWith { data.get(it) })
+        // Importing an archive must not grant permission to run extra requests in parallel.
+        return validate(data.keys().asSequence().associateWith { data.get(it) }) - ConfigSchema.PARALLEL_DOWNLOADS
     }
 
     /**
@@ -82,7 +83,7 @@ object ConfigArchive {
      */
     fun encode(values: Map<String, Any>): ByteArray {
         val root = JSONObject().put("format", FORMAT).put("version", VERSION)
-            .put("values", JSONObject(validate(values).toSortedMap()))
+            .put("values", JSONObject((validate(values) - ConfigSchema.PARALLEL_DOWNLOADS).toSortedMap()))
         val bytes = root.toString(2).toByteArray(Charsets.UTF_8)
         require(bytes.size <= MAX_BYTES) { "配置文件不能超过 256 KiB" }
         return bytes

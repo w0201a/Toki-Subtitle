@@ -7,3 +7,6 @@ app/src/main/resources/toki-host-profiles/*.properties text eol=lf
 app/src/main/assets/geography/* text eol=lf
 # Empty final TSV columns mean no point is available, not stray whitespace.
 app/src/main/assets/geography/admin-regions.tsv whitespace=-blank-at-eol
+
+# Unified diffs use one space to represent an empty context line.
+integrations/lspatch-kotlin-isolation/framework-build.patch whitespace=-blank-at-eol

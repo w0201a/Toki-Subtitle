@@ -6,6 +6,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OfflinePlaybackStateTest {
+    @Test fun progressCanRecoverAnUnboundSelectedPlayerOnlyUntilItsRelease() {
+        val state = OfflinePlaybackState()
+        val selected = Any()
+        val neighbour = Any()
+        state.select(selected, "", true)
+        assertTrue(state.awaitingVideo(selected))
+        assertFalse(state.awaitingVideo(neighbour))
+        assertFalse(state.owns(selected, "late"))
+        state.retire(neighbour)
+        assertTrue(state.awaitingVideo(selected))
+        state.select(selected, "late", true)
+        assertTrue(state.owns(selected, "late"))
+        assertFalse(state.awaitingVideo(selected))
+        state.select(selected, "", true)
+        state.retire(selected)
+        assertFalse(state.awaitingVideo(selected))
+        assertFalse(state.owns(selected, "late"))
+    }
+
+    @Test fun playerReplacementInvalidatesOldWorkEvenWhenHolderAndVideoIdStayTheSame() {
+        val state = OfflinePlaybackState()
+        val holder = Any()
+        state.select(holder, "same", true)
+        val revision = state.revision
+        state.select(holder, "same", true, rebound = true)
+        assertTrue(state.owns(holder, "same"))
+        assertEquals(revision + 1, state.revision)
+        state.select(holder, "same", true)
+        assertEquals(revision + 1, state.revision)
+    }
+
     @Test fun selectedOfflineVideoMayUseNetworkUnlessLocalOnlyWasExplicitlyChosen() {
         val state = OfflinePlaybackState()
         val selected = Any()
@@ -52,9 +83,10 @@ class OfflinePlaybackStateTest {
         ConfigSchema.validate(request.configuration())
         val startup = HostFeaturePlan(request)
         assertEquals(setOf("OfflineVideoHook"), startup.directHostFeatures)
-        assertTrue(startup.symbols.isEmpty())
+        assertEquals(HostFeaturePlan.liveSymbols(listOf("VideoTranslateHook")), startup.symbols)
+        assertFalse(startup.apply(request).boolean("video_translate_enabled"))
         val late = HostFeaturePlan(ConfigSnapshot(emptyMap()))
-        assertEquals(listOf("OfflineVideoHook"), late.liveCandidates(request))
+        assertEquals(setOf("OfflineVideoHook", "VideoTranslateHook"), late.liveCandidates(request).toSet())
         assertFalse(late.apply(request).boolean(key))
         assertTrue(late.admitLive("OfflineVideoHook"))
         assertTrue(late.apply(request).boolean(key))

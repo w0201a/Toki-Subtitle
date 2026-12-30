@@ -14,10 +14,10 @@ internal object OfflineCommentStreamPlan {
         if (!online || busy) return Step.Idle
         if (snapshot == null) return Step.Root(0)
         val rootFull = quotas.rootCount(snapshot.rows) >= quotas.comments
-        val counts = snapshot.rows.filter { it.parentId.isNotBlank() }.groupingBy { it.parentId }.eachCount()
+        val replies = quotas.indexReplies(snapshot.rows)
         val root = snapshot.rows.firstOrNull { row -> row.parentId.isBlank() && row.depth == 0 &&
-            quotas.acceptsReplies(snapshot.rows, row.id) &&
-            (snapshot.replyCursors[row.id]?.hasMore ?: (row.replyCount > (counts[row.id] ?: 0))) }
+            replies.acceptsReplies(row.id) &&
+            (snapshot.replyCursors[row.id]?.hasMore ?: (row.replyCount > replies.directCount(row.id))) }
         if (root != null && (repliesFirst || !snapshot.hasMore || rootFull)) {
             val cursor = snapshot.replyCursors[root.id]
             return Step.Replies(root.id, if (cursor?.hasMore == true) cursor.next ?: 0L else 0L)

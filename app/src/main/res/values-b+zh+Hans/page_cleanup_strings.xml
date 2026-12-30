@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="page_cleanup_title">页面内部净化</string>
-    <string name="page_cleanup_choose">选择搜索、收件箱与直播组件</string>
-    <string name="page_cleanup_selected">已选择 %1$d 项</string>
+    <string name="page_cleanup_choose">选择视频页、搜索页、收件箱和直播组件</string>
+    <string name="page_cleanup_selected">已选 %1$d / %2$d 项</string>
     <string name="page_cleanup_search">搜索页</string>
     <string name="page_cleanup_inbox">收件箱</string>
     <string name="page_cleanup_live">直播页</string>
-    <string name="page_cleanup_hint">所有项目默认关闭。仅隐藏已核实组件内容，不删除消息、数据，也不阻止宿主后台业务或引导逻辑。首次开启或代码核验期间请重新进入页面；不匹配时保持原界面，并在诊断中提示。视频底部搜索推荐使用布局净化中的独立开关。</string>
+    <string name="page_cleanup_hint">默认全部关闭。转发提示和推荐账号可在加载前拦截，其他项目隐藏已核实的组件。保留消息和页面数据。首次开启后请在核验完成后重新进入页面。不支持的组件保留原样。视频底部搜索推荐在布局净化中单独设置。</string>
     <string name="page_hide_search_voice">隐藏搜索语音悬浮按钮</string>
     <string name="page_hide_search_voice_hint">仅搜索中间页的语音入口，不影响键盘或全部搜索控件。</string>
     <string name="page_hide_search_tako">隐藏 Tako／混合悬浮入口</string>

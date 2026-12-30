@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Elemente noi în interfață</string>
+    <string name="discovery_hint">Elementele care nu sunt în lista integrată apar aici după ce TikTok le încarcă.</string>
+    <string name="discovery_counts">Noi %1$d · Total %2$d · Ascunse %3$d</string>
+    <string name="discovery_new">Nou</string>
+    <string name="discovery_mark_seen">Marchează rezultatele ca văzute</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Bara laterală a videoclipului</string>
+    <string name="discovery_custom">Ascuns și de regulile personalizate de distribuire</string>
+</resources>

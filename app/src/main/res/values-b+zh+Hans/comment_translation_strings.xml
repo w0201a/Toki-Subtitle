@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comment_translation_complete">已翻译</string>
+    <string name="comment_translation_original">查看原文</string>
+    <string name="comment_translation_show">查看译文</string>
+</resources>

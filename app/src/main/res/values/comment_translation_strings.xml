@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="comment_translation_complete">Translated</string>
+    <string name="comment_translation_original">See original</string>
+    <string name="comment_translation_show">See translation</string>
+</resources>

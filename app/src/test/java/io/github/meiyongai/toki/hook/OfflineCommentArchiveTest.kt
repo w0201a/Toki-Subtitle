@@ -15,6 +15,74 @@ class OfflineCommentArchiveTest {
     private fun row(id:String,reply:String="",translation:String?="译文")=OfflineCommentData.Row(id,"a","h","u","source-$id",translation,"zh-hans",if(reply.isEmpty())0 else 1,0,parentId=reply)
     private fun page(video:String,rows:List<OfflineCommentData.Row>,more:Boolean=false,cursor:Long?=null,total:Long=rows.size.toLong())=
         OfflineCommentData.Snapshot(account,video,10,rows,total,more,false,cursor)
+    @Test fun mediaTurnRequiresDurablePageZeroAndKnownMetadataWithinQuota() {
+        fun ready(quota: Int): Boolean {
+            val selected = OfflineCommentArchive.scoped(context, account, "media-turn", OfflineCommentBudget.Quotas(quota))
+            return OfflineCommentArchive.mediaTurn(selected, 4) { error("Unexpected media") }.ready
+        }
+        assertFalse(ready(2))
+        OfflineCommentArchive.save(context, page("media-turn", listOf(row("next"))), 20L)
+        assertFalse(ready(2))
+        OfflineCommentArchive.save(context, page("media-turn", listOf(row("first").copy(mediaKnown = true))), 0L)
+        assertTrue(ready(1))
+        assertFalse(ready(2))
+        OfflineCommentArchive.save(context, page("media-turn", listOf(row("next").copy(mediaKnown = true))), 20L)
+        assertTrue(ready(2))
+    }
+
+    @Test fun mediaTurnChecksDifferentDescriptorsForSharedIdsAndDeduplicatesTransfers() {
+        val first = OfflineCommentData.Media("a".repeat(64), OfflineCommentData.MediaKind.STICKER, emptyList())
+        val other = first.copy(animated = true)
+        val rows = listOf(row("one").copy(mediaKnown = true, media = listOf(first)),
+            row("two").copy(mediaKnown = true, media = listOf(first, other)))
+        val selected = OfflineCommentArchive.Window(page("same-media", rows), 0, null, hasFirstPage = true)
+        var checks = 0
+        val turn = OfflineCommentArchive.mediaTurn(selected, 4) { checks++; !it.animated }
+        assertEquals(2, checks)
+        assertEquals(listOf(other), turn.assets)
+        assertFalse(turn.ready)
+        assertEquals(listOf(first), OfflineCommentArchive.mediaTurn(selected, 4) { false }.assets)
+        assertTrue(OfflineCommentArchive.mediaTurn(selected, 1) { true }.ready)
+    }
+
+    @Test fun shortMediaTurnsDeduplicateAcrossPagesAndStopAtTheirBound() {
+        fun asset(letter: Char) = OfflineCommentData.Media(letter.toString().repeat(64),
+            OfflineCommentData.MediaKind.STICKER, emptyList())
+        val rows = listOf(row("one").copy(media = listOf(asset('a'), asset('b'))),
+            row("two").copy(media = listOf(asset('b'), asset('c'), asset('d'), asset('e'), asset('f'))))
+        for (limit in listOf(1, 4)) {
+            val checked = mutableListOf<Char>()
+            val pending = OfflineCommentArchive.missingMedia(rows, limit) {
+                checked.add(it.id.first())
+                it.id.first() == 'a'
+            }
+            assertEquals("abcdef".take(limit + 1).toList(), checked)
+            assertEquals("bcde".take(limit).toList(), pending.map { it.id.first() })
+        }
+        assertTrue(OfflineCommentArchive.missingMedia(rows, 4) { true }.isEmpty())
+        assertThrows(IllegalArgumentException::class.java) {
+            OfflineCommentArchive.missingMedia(rows, 5) { false }
+        }
+    }
+
+    @Test fun sourceQuotaAndStateAreVisibleTogetherWithoutLosingExistingPages() {
+        val p = page("combined-progress", listOf(row("c")))
+        OfflineCommentArchive.save(context, p, 0, verifiedReplyTotals = true)
+        val states = mutableListOf<String>()
+        OfflineCommentArchive.observe { a, v ->
+            if (a == account && v == p.video) states.add(OfflineCommentArchive.state(context, a, v))
+        }.use {
+            OfflineCommentArchive.sourceStatus(context, account, p.video, 20, true, "complete")
+            assertTrue(OfflineCommentArchive.window(context, account, p.video)!!.snapshot.truncated)
+            OfflineCommentArchive.sourceStatus(context, account, p.video, 40, false, "complete")
+            val reopened = OfflineCommentArchive.window(context, account, p.video)!!.snapshot
+            assertFalse(reopened.truncated)
+            assertEquals(p.rows, reopened.rows)
+            assertTrue(OfflineCommentArchive.replyTotalsVerified(context, account, p.video, 0))
+        }
+        assertEquals(listOf("complete", "complete"), states)
+    }
+
     @Test fun originalAndTranslationSurviveReopenAndAccountVideoIsolation() {
         val p=page("reopen",listOf(row("c")))
         OfflineCommentArchive.save(context,p,0)

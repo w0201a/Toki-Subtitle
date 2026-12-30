@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">ធាតុថ្មីនៃចំណុចប្រទាក់</string>
+    <string name="discovery_hint">ធាតុដែលមិនមានក្នុងបញ្ជីស្រាប់នឹងបង្ហាញនៅទីនេះ បន្ទាប់ពី TikTok ផ្ទុកធាតុទាំងនោះ។</string>
+    <string name="discovery_counts">ថ្មី %1$d · សរុប %2$d · បានលាក់ %3$d</string>
+    <string name="discovery_new">ថ្មី</string>
+    <string name="discovery_mark_seen">សម្គាល់លទ្ធផលថាបានមើលរួច</string>
+    <string name="discovery_profile">កម្រងព័ត៌មាន</string>
+    <string name="discovery_side">របារចំហៀងវីដេអូ</string>
+    <string name="discovery_custom">ច្បាប់ចែករំលែកផ្ទាល់ខ្លួនក៏លាក់ធាតុនេះដែរ</string>
+</resources>

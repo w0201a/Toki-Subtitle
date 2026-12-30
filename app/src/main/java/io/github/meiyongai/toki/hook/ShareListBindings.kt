@@ -9,6 +9,8 @@ internal class ShareListBindings(
     private val render: (Any, List<Any?>) -> Unit,
     private val report: (String) -> Unit = {},
     private val capacity: Int = 64,
+    private val knownKeys: Set<String> = emptySet(),
+    private val discover: (String?) -> Unit = {},
 ) : AutoCloseable {
     private val originals = WeakHashMap<Any, List<Any?>>()
     private var hidden = emptySet<String>()
@@ -22,8 +24,13 @@ internal class ShareListBindings(
             report("adapter capacity reached; new adapter retained natively")
             return source
         }
+        val kept = source.filter { item ->
+            val key = runCatching { keyOf(item) }.getOrNull()
+            if (key != null && key !in knownKeys) discover(key)
+            key == null || key !in hidden
+        }
         originals[owner] = source.toList()
-        return SharePanelPolicy.filter(source, hidden, keyOf)
+        return if (kept.size == source.size) source else kept
     }
 
     @Synchronized fun forget(owner: Any) { originals.remove(owner) }

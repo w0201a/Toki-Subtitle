@@ -11,7 +11,7 @@
     <string name="toki_category_cleanup">Interface cleanup</string>
     <string name="toki_category_cleanup_hint">Choose components and feed filters</string>
     <string name="toki_category_downloads">Downloads and offline</string>
-    <string name="toki_category_downloads_hint">Videos, media paths and cached content</string>
+    <string name="toki_category_downloads_hint">Videos, save locations, offline content and multithreading</string>
     <string name="toki_category_region">Country and region</string>
     <string name="toki_category_region_hint">Region, language and author location</string>
     <string name="toki_category_tools">Tools and diagnostics</string>

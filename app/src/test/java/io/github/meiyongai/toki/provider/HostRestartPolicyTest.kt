@@ -7,6 +7,22 @@ import org.junit.Test
 class HostRestartPolicyTest {
     private val target = "com.zhiliaoapp.musically"
 
+    @Test fun shellUsesCallerProfileAndOnlyTheChosenPackage() {
+        for (pkg in HostRestartPolicy.packages) {
+            for ((uid, user) in listOf(10599 to "0", 1010599 to "10")) {
+                assertEquals(listOf("/system/bin/cmd", "activity", "force-stop", "--user", user, pkg),
+                    HostRestartPolicy.stopArguments(pkg, uid))
+            }
+        }
+    }
+
+    @Test fun shellRejectsOtherTargetsAndInvalidCallers() {
+        for (pkg in listOf("", "com.android.settings", "$target --user all", "$target; id")) {
+            assertThrows(IllegalArgumentException::class.java) { HostRestartPolicy.stopArguments(pkg, 10599) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { HostRestartPolicy.stopArguments(target, -1) }
+    }
+
     /** 验证手动重启使用限定组件和明确用户编号。@return Unit。Callers: JUnit。 */
     @Test fun supportedTargetUsesExplicitComponent() {
         assertEquals("am force-stop --user 10 '$target' && am start -W --user 10 -n '$target/.MainActivity'",

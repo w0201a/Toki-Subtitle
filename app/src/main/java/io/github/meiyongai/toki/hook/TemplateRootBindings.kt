@@ -9,7 +9,8 @@ import java.lang.ref.WeakReference
 
 /** Bounded weak-identity roots with live semantic revalidation; no labels, parent hiding or model mutation. */
 internal class TemplateRootBindings(private val gate: CleanViewGate, private val current: (Any) -> Snapshot?,
-    private val report: (Exception) -> Unit = {}, private val capacity: Int = 256) : AutoCloseable {
+    private val report: (Exception) -> Unit = {}, private val capacity: Int = 256,
+    private val opacity: LayoutOpacityGate? = null) : AutoCloseable {
     data class Snapshot(val root: View, val identity: Any, val context: Any, val target: Boolean,
         val element: LayoutElement = LayoutElement.VIDEO_TEMPLATE)
     private class Binding(owner: Any, source: Snapshot) {
@@ -44,12 +45,16 @@ internal class TemplateRootBindings(private val gate: CleanViewGate, private val
         val binding = Binding(owner, value); rows += binding
         binding.listener = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) { validate(binding) }
-            override fun onViewDetachedFromWindow(view: View) { gate.unbind(rules.getValue(binding.element), view) }
+            override fun onViewDetachedFromWindow(view: View) {
+                opacity?.bind(view, null, owner = TemplateCleanupHook.FEATURE)
+                gate.unbind(rules.getValue(binding.element), view)
+            }
         }.also(value.root::addOnAttachStateChangeListener)
         activate(binding, value.root)
     }
     private fun activate(binding: Binding, root: View) {
         if (!closed && binding in rows && root.parent != null && root !== root.rootView) {
+            opacity?.bind(root, binding.element.group, binding.element, TemplateCleanupHook.FEATURE)
             gate.bind(rules.getValue(binding.element), root); gate.refresh(root)
         }
     }
@@ -68,7 +73,11 @@ internal class TemplateRootBindings(private val gate: CleanViewGate, private val
     fun release(owner: Any?) { rows.toList().filter { it.owner.get() === owner }.forEach(::remove) }
     private fun remove(binding: Binding) {
         rows.remove(binding)
-        binding.root.get()?.let { root -> binding.listener?.let(root::removeOnAttachStateChangeListener); gate.unbind(rules.getValue(binding.element), root) }
+        binding.root.get()?.let { root ->
+            binding.listener?.let(root::removeOnAttachStateChangeListener)
+            opacity?.bind(root, null, owner = TemplateCleanupHook.FEATURE)
+            gate.unbind(rules.getValue(binding.element), root)
+        }
         binding.listener = null
     }
     override fun close() {

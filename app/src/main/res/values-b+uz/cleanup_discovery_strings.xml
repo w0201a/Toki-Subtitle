@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Yangi interfeys elementlari</string>
+    <string name="discovery_hint">Ichki roʻyxatga kirmagan elementlar TikTok ularni yuklagach shu yerda koʻrinadi.</string>
+    <string name="discovery_counts">Yangi %1$d · Jami %2$d · Yashirin %3$d</string>
+    <string name="discovery_new">Yangi</string>
+    <string name="discovery_mark_seen">Natijalarni koʻrilgan deb belgilash</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Videoning yon paneli</string>
+    <string name="discovery_custom">Maxsus ulashish qoidalari ham bu elementni yashiradi</string>
+</resources>

@@ -80,7 +80,9 @@ class SubtitleOverlayTest {
             }
             val translator = fakeOnlineTranslator({ true }, { _, _ -> AutoCloseable { } })
             translator.selectVideo("video", video)
-            val settings = ConfigSnapshot(mapOf("subtitle_style_enabled" to true, "subtitle_render_mode" to mode, "subtitle_text_mode" to "original"))
+            // A native base with no overrides delegates to the host unless translation is enabled.
+            val settings = ConfigSnapshot(mapOf("subtitle_style_enabled" to true, "video_translate_enabled" to true,
+                "subtitle_drag_enabled" to false, "subtitle_render_mode" to mode, "subtitle_text_mode" to "original"))
             val native = SubtitleOverlay(source, translator, configuration = { settings })
             val timeline = SubtitleOverlay(video, translator, timelineSource = true, configuration = { settings })
             val layer = SubtitleOverlay::class.java.getDeclaredField("layer").apply { isAccessible = true }
@@ -146,7 +148,7 @@ class SubtitleOverlayTest {
             assertEquals("Completed translation must be present before testing line layout", "译文", available)
             assertEquals(1, requests)
             var settings = ConfigSnapshot(mapOf("subtitle_style_enabled" to true, "subtitle_render_mode" to mode,
-                "subtitle_text_mode" to "bilingual", "subtitle_bilingual_order" to "original_first"))
+                "video_translate_enabled" to true, "subtitle_text_mode" to "bilingual", "subtitle_bilingual_order" to "original_first"))
             val overlay = SubtitleOverlay(source, translator, configuration = { settings })
             overlay.update("EXPANDED", "original cue", videoId)
             overlay.onPreDraw(); shadowOf(Looper.getMainLooper()).idle(); overlay.onPreDraw()
@@ -340,7 +342,8 @@ class SubtitleOverlayTest {
         val translator = fakeOnlineTranslator({ enabled }, { _, complete -> requests += complete; AutoCloseable {} })
         val binding = SubtitleOverlay(source, translator) { config(mapOf(
             "video_translate_enabled" to enabled, "subtitle_style_enabled" to false,
-            "subtitle_size" to "90", "subtitle_color" to "#FFFF0000", "subtitle_x" to "90")) }
+            "subtitle_size" to "90", "subtitle_color" to "#FFFF0000", "subtitle_x" to "0",
+            "subtitle_drag_enabled" to true, "subtitle_lock_y" to true)) }
         fun layer(): FrameLayout? = SubtitleOverlay::class.java.getDeclaredField("layer").let { it.isAccessible = true; it.get(binding) as? FrameLayout }
         binding.update("EXPANDED", "Original caption", "translation-without-style")
         binding.onPreDraw()
@@ -353,7 +356,15 @@ class SubtitleOverlayTest {
         assertEquals(18f, label.textSize, .01f)
         assertEquals(android.graphics.Color.BLUE, label.currentTextColor)
         assertEquals("Original caption", native.text.toString())
-        assertFalse(binding.canDrag())
+        assertTrue(binding.canDrag())
+        val initial = label.left
+        val moved = checkNotNull(binding.drag(binding.position(), 100f, 100f))
+        assertEquals(initial + 100, label.left)
+        assertEquals(0f, moved.second)
+        binding.onPreDraw()
+        assertEquals(initial + 100, label.left)
+        assertEquals(18f, label.textSize, .01f)
+        assertEquals(1, requests.size)
         assertEquals(2, page.childCount)
         enabled = false
         binding.onPreDraw()
@@ -368,6 +379,7 @@ class SubtitleOverlayTest {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val page = FrameLayout(activity)
+        page.addView(SurfaceView(activity), FrameLayout.LayoutParams(1080, 2400))
         val source = FrameLayout(activity)
         page.addView(source, FrameLayout.LayoutParams(300, 100))
         activity.setContentView(page)
@@ -562,7 +574,15 @@ class SubtitleOverlayTest {
         binding.update("EXPANDED", "")
         binding.onPreDraw()
         assertEquals(View.INVISIBLE, overlay()?.visibility)
-        assertEquals(1f, source.alpha)
+        assertEquals("A pending renderer still contains the old native text", 0f, source.alpha)
+        original.text = "posted cue"
+        binding.onPreDraw()
+        assertEquals("posted cue", (checkNotNull(overlay()).getChildAt(0) as TextView).text.toString())
+        binding.update("HIDDEN", "")
+        original.text = "stale hidden text"
+        binding.onPreDraw()
+        assertEquals(View.INVISIBLE, overlay()?.visibility)
+        assertEquals(0f, source.alpha)
         assertEquals(2, page.childCount)
         assertSame(video, page.getChildAt(0))
         binding.close()
@@ -636,7 +656,8 @@ class SubtitleOverlayTest {
                 }
             }
             layout()
-            val settings = ConfigSnapshot(mapOf("subtitle_style_enabled" to true,
+            // Explicit positioning activates the native-style overlay even with translation off.
+            val settings = ConfigSnapshot(mapOf("subtitle_style_enabled" to true, "subtitle_y" to "0.05",
                 "subtitle_render_mode" to renderMode, "subtitle_text_mode" to textMode))
             val native = SubtitleOverlay(source, configuration = { settings })
             val timeline = SubtitleOverlay(video, timelineSource = true, configuration = { settings })

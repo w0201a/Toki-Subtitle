@@ -1,0 +1,153 @@
+package io.github.meiyongai.toki.subtitle.hook
+
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [35])
+class OfflineCommentTranslationBatchTest {
+    private val app get() = RuntimeEnvironment.getApplication()
+    private val account = "a".repeat(64)
+    private val target = "zh-hans"
+    private val limits = OfflineCommentBudget.Quotas(20, 10, 4)
+    private val archive = OfflineCommentArchive
+    private val batch = OfflineCommentTranslationBatch
+    private fun row(id: String, text: String = "original-$id") =
+        OfflineCommentData.Row(id, "author", "handle", "uid", text, null, "", 0, 0L)
+    private fun page(video: String, rows: List<OfflineCommentData.Row>) =
+        OfflineCommentData.Snapshot(account, video, 10L, rows, rows.size.toLong(), false, false, null)
+    private fun translated(row: OfflineCommentData.Row) = row.copy(language = target, translation = "ok-" + row.source)
+    private fun pending(video: String) = archive.translationBatch(app, account, video, target, limits)!!.rows
+
+    @Test fun duplicatesAreLocalToOneTurnAndRestoredTextIsReused() {
+        val calls = mutableListOf<String>()
+        val rows = listOf(row("1", "same"), row("2", "same"), translated(row("3")), row("4", "original-3"))
+        repeat(2) {
+            batch.run(rows, target, { true }, { calls.add(it); "ok-$it" }, { saved ->
+                assertEquals(rows.map(::translated), saved)
+            })
+        }
+        assertEquals(listOf("same", "same"), calls)
+    }
+    @Test fun boundedSelectionExcludesTruncatedAndOutOfQuotaRows() {
+        val video = "bounded"
+        archive.save(app, page(video, listOf(row("cut").copy(sourceTruncated = true)) + (1..10).map { row("$it") }), 0L)
+        assertEquals((1..8).map { it.toString() }, pending(video).map { it.id })
+        val small = archive.translationBatch(app, account, video, target, limits.copy(comments = 2))!!
+        assertEquals("1", small.rows.single().id)
+        assertTrue(archive.commitTranslations(app, account, video, pending(video).map(::translated)) { true })
+        assertEquals(listOf("9", "10"), pending(video).map { it.id })
+        assertTrue(archive.commitTranslations(app, account, video, pending(video).map(::translated)) { true })
+        assertTrue(pending(video).single().sourceTruncated)
+        assertFalse(archive.translationsReady(app, account, video, target, quotas = limits))
+        assertEquals(8, archive.translationBatch(app, account, video, "en", limits)!!.rows.size)
+    }
+    @Test fun latestOverlapsAreUpdatedWithoutReplacingEditsOrRecreatingClearedPages() {
+        val video = "overlap"
+        val first = row("one")
+        val reply = row("two").copy(parentId = first.id, depth = 1)
+        archive.save(app, page(video, listOf(first, reply)), 0L)
+        val results = pending(video).map(::translated)
+        archive.save(app, page(video, listOf(reply)), 2L, first.id)
+        archive.save(app, page(video, listOf(first.copy(source = "edited"), row("three"))), 0L)
+        assertFalse(archive.commitTranslations(app, account, video, results) { true })
+        val top = archive.page(app, account, video, 0L)!!.rows.associateBy { it.id }
+        assertNull(top.getValue("one").translation)
+        assertEquals("edited", top.getValue("one").source)
+        assertTrue("three" in top)
+        assertEquals("ok-original-two", top.getValue("two").translation)
+        assertEquals("ok-original-two", archive.page(app, account, video, 2L, first.id)!!.rows.single().translation)
+        archive.clearAccountAfterManualClear(app, account)
+        assertFalse(archive.commitTranslations(app, account, video, results) { true })
+        assertNull(archive.page(app, account, video, 0L))
+    }
+    @Test fun cancelledTurnAndRevocationBeforeWriteHaveNoEffect() {
+        val video = "cancel"
+        val rows = listOf(row("1"), row("2"))
+        archive.save(app, page(video, rows), 0L)
+        var valid = true
+        batch.run(rows, target, { valid }, { valid = false; "ok" }, { fail("committed stale batch") })
+        var checks = 0
+        assertFalse(archive.commitTranslations(app, account, video, rows.map(::translated)) { ++checks == 1 })
+        assertEquals(rows, pending(video))
+        assertFalse(archive.commitTranslations(app, "b".repeat(64), video, rows.map(::translated)) { true })
+        assertNull(archive.page(app, "b".repeat(64), video, 0L))
+    }
+    @Test fun failureCommitsEarlierSuccessAndDoesNotSignalCompletion() {
+        val video = "failed"
+        val rows = listOf(row("1"), row("2"), row("3"))
+        archive.save(app, page(video, rows), 0L)
+        try {
+            batch.run(rows, target, { true }, { if (it == "original-2") throw java.io.IOException() else "ok" },
+                { assertTrue(archive.commitTranslations(app, account, video, it) { true }) })
+            fail("original exception lost")
+        } catch (_: java.io.IOException) { }
+        assertEquals(listOf("2", "3"), pending(video).map { it.id })
+    }
+    @Test fun slowResponseYieldsBeforeNextRequestAndNoMonitorIsHeldForNetwork() {
+        var now = 0L
+        var calls = 0
+        batch.run(listOf(row("1"), row("2")), target, { true }, {
+            assertFalse(Thread.holdsLock(archive))
+            now += 1_500_000_000L
+            calls++
+            "ok"
+        }, { assertEquals("1", it.single().id) }, { now })
+        assertEquals(1, calls)
+    }
+    @Test fun unchangedPageIsNotRewrittenAndTruncatedDuplicateIsNotFilled() {
+        val video = "same"
+        val r = row("one")
+        archive.save(app, page(video, listOf(r)), 0L)
+        archive.save(app, page(video, listOf(r.copy(sourceTruncated = true))), 1L)
+        var events = 0
+        archive.observe { _, v -> if (v == video) events++ }.use {
+            repeat(2) { assertTrue(archive.commitTranslations(app, account, video, listOf(translated(r))) { true }) }
+        }
+        assertEquals(1, events)
+        assertNull(archive.page(app, account, video, 1L)!!.rows.single().translation)
+    }
+
+    /** Optional disk benchmark. Same codec, fixtures and durability checks on both paths.
+     * Measures the translation archive stage only, never a live download. */
+    @Test fun compareSingleAndGroupedCommitsWithSixtyAndNinetySixVideos() {
+        if (System.getenv("TOKI_ARCHIVE_BENCH") != "1") return
+        for (size in listOf(60, 96)) {
+            val names = (0 until size).map { "bench-$size-$it" }
+            for (video in names) repeat(3) { index ->
+                val rows = (0..3).map { row("$index-$it") }
+                archive.save(app, page(video, rows), index.toLong(), verifiedReplyTotals = true)
+            }
+            for (grouped in if (size == 60) listOf(false, true) else listOf(true, false)) {
+                val language = if (grouped) target else "en"
+                var turns = 0
+                var written = 0
+                val start = System.nanoTime()
+                for (video in names) {
+                    while (true) {
+                        val selected = if (grouped) archive.translationBatch(app, account, video, language, limits)!!.rows
+                            else listOfNotNull(archive.nextTranslation(app, account, video, language, quotas = limits)?.row)
+                        if (selected.isEmpty()) break
+                        assertTrue(++turns <= size * 12)
+                        val results = selected.map { translated(it).copy(language = language) }
+                        assertTrue(archive.commitTranslations(app, account, video, results) { true })
+                        written += results.size
+                    }
+                }
+                val ms = (System.nanoTime() - start) / 1_000_000L
+                assertEquals(size * 12, written)
+                assertEquals(size * (if (grouped) 2 else 12), turns)
+                for (video in names) repeat(3) { cursor ->
+                    val saved = archive.page(app, account, video, cursor.toLong())!!.rows
+                    assertEquals(4, saved.size)
+                    assertTrue(saved.all { it.translation == "ok-" + it.source && it.language == language })
+                }
+                println("ARCHIVE_BENCH videos=$size pages=3 grouped=$grouped turns=$turns rows=$written ms=$ms")
+            }
+        }
+    }
+}

@@ -119,6 +119,33 @@ class UpdateEngineTest {
         try { assertEquals(UpdateResult.NotDue, other.check(false)) } finally { finish.countDown(); thread.join(5_000) }
         assertEquals(1, calls.get())
     }
+    @Test fun successfulRecheckClearsUndisplayedOfferWithoutLosingNoticeHistory() {
+        for (latest in listOf(null, release(23), release(22))) {
+            val store = Store(UpdateState(pending = release(), notified = installed))
+            val engine = UpdateEngine(installed, store, ReleaseSource { latest }, { 1_000_000 })
+            assertEquals(UpdateResult.UpToDate, engine.check(true))
+            assertNull(store.state.pending)
+            assertEquals(installed, store.state.notified)
+            assertFalse(engine.claimNotice(release(), false))
+            assertEquals(UpdateResult.NotDue, engine.check(false))
+        }
+    }
+    @Test fun lateAutomaticResultCannotEraseOrReviveAReleaseAfterManualCheck() {
+        for (manual in listOf(null, release(25))) {
+            val store = Store()
+            val newer = UpdateEngine(installed, store, ReleaseSource { manual }, { 1_000_000 })
+            val older = UpdateEngine(installed, store, ReleaseSource {
+                // Both engines reserve in the same millisecond, as can happen after recreation.
+                val result = newer.check(true)
+                if (manual == null) assertEquals(UpdateResult.UpToDate, result)
+                else assertEquals(UpdateResult.Available(manual), result)
+                if (manual == null) release() else null
+            }, { 1_000_000 })
+            assertEquals(UpdateResult.Busy, older.check(false))
+            assertEquals(manual, store.state.pending)
+            assertFalse(older.claimNotice(release(), false))
+        }
+    }
     @Test fun wallClockRollbackDoesNotCreateAnAutomaticRequestStorm() {
         val store = Store(); var now = 2_000_000L; var calls = 0
         val engine = UpdateEngine(installed, store, ReleaseSource { calls++; null }, { now })

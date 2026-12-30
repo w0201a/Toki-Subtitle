@@ -1,0 +1,14 @@
+<resources>
+    <string name="panorama_title">合併全景圖</string>
+    <string name="panorama_hint">至少選兩段。按作品順序下載，等高橫向拼接，儲存為一張 JPEG。圖片過大時會等比縮小。</string>
+    <string name="panorama_empty">請開啟至少有兩張可用圖片的圖集，在分享面板的「儲存圖片」旁點「合併全景圖」。</string>
+    <string name="panorama_done">全景圖已儲存到相簿。</string>
+    <string name="panorama_failed">合併失敗，請減少分段數量，或檢查網路和剩餘空間。</string>
+    <string name="panorama_changed">作品或分段已變化，請重新開啟選擇頁面。</string>
+    <string name="panorama_progress">正在合併 · %1$d / %2$d</string>
+    <string name="panorama_none">取消全選</string>
+    <string name="panorama_all">全選</string>
+    <string name="panorama_segment">第 %1$d 段</string>
+    <string name="panorama_unavailable">第 %1$d 段 · 無可用圖片</string>
+    <string name="panorama_save">合併儲存（%1$d 段）</string>
+</resources>

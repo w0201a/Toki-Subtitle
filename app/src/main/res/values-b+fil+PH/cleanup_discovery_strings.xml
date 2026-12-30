@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Mga bagong item sa interface</string>
+    <string name="discovery_hint">Lalabas dito ang mga item na wala sa built-in na listahan kapag na-load na ng TikTok.</string>
+    <string name="discovery_counts">Bago %1$d · Kabuuan %2$d · Nakatago %3$d</string>
+    <string name="discovery_new">Bago</string>
+    <string name="discovery_mark_seen">Markahan ang mga resulta bilang nakita na</string>
+    <string name="discovery_profile">Profile</string>
+    <string name="discovery_side">Sidebar ng video</string>
+    <string name="discovery_custom">Itinatago rin ito ng mga custom na panuntunan sa pagbabahagi</string>
+</resources>

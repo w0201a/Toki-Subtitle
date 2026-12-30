@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Item antarmuka baru</string>
+    <string name="discovery_hint">Item di luar daftar bawaan muncul di sini setelah dimuat oleh TikTok.</string>
+    <string name="discovery_counts">Baru %1$d · Total %2$d · Tersembunyi %3$d</string>
+    <string name="discovery_new">Baru</string>
+    <string name="discovery_mark_seen">Tandai hasil sebagai sudah dilihat</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Bilah samping video</string>
+    <string name="discovery_custom">Aturan berbagi khusus juga menyembunyikan item ini</string>
+</resources>

@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="offline_comment_download_title">Cache comments and translations during download</string>
-    <string name="offline_comment_download_hint">When an offline video finishes downloading, fetch its comment pages and replies and pretranslate while connected. This switch separately permits background comment/translation requests, even in local-only playback mode. Retains per-video originals and translations across restarts; no LRU expiry. Incomplete requests are not marked complete. Captions are not included yet. Stored under the host private offline companion directory. Retained until manual clear of all offline videos; uninstalling or clearing app data can remove it.</string>
+    <string name="offline_comment_download_hint">When an offline video finishes downloading, fetch its comment pages and replies and pretranslate while connected. This switch separately permits background comment/translation requests, even in local-only playback mode. Retains per-video originals and translations across restarts; no LRU expiry. Incomplete requests are not marked complete. Caption files follow the offline video and local-only settings separately. Stored under the host private offline companion directory. Retained until manual clear of all offline videos; uninstalling or clearing app data can remove it.</string>
     <string name="offline_comment_backfill_title">Backfill existing offline videos</string>
     <string name="offline_comment_backfill_hint">Scan already-downloaded videos while connected and fill missing comments/translations. Requires download comment caching.</string>
     <string name="offline_comment_passive_title">Backfill on opening an offline video</string>
     <string name="offline_comment_passive_hint">For old downloads only: enqueue missing comments/translations when viewed while connected. New downloads always use the download-completion callback.</string>
     <string name="offline_comment_cache_complete">Comments and translations are saved for offline reading.</string>
     <string name="offline_comment_cache_incomplete">Offline comment cache is incomplete; missing translations need an online retry. Existing originals remain readable.</string>
+    <string name="parallel_downloads_title">Multithreaded downloads and translation</string>
+    <string name="parallel_downloads_scope">Off by default. Process offline videos, captions, comments, media and comment translations in parallel. Only affects features you already enabled.</string>
+    <string name="parallel_downloads_warning">Impact • Higher peak data use, battery drain and heat. Playback may stutter. The service may throttle requests or make you retry, which can slow downloads.</string>
+    <string name="parallel_downloads_confirm">Enable multithreading?</string>
+    <string name="parallel_downloads_details">Wi-Fi is recommended. Toki can submit two groups of videos. TikTok controls transfer speeds. Captions, comments, media and offline translations can run up to 3, 3, 2 and 4 at a time respectively. Live comments can translate 3 at a time.\n\nTurning this off lets current requests finish. Each Toki queue then runs one task at a time. Importing settings will leave this option off.</string>
+    <string name="parallel_downloads_accept">Enable multithreading</string>
 </resources>

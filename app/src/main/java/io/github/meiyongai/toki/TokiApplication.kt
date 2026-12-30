@@ -14,6 +14,7 @@ class TokiApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         ConfigClient.init(this)
+        io.github.meiyongai.toki.subtitle.provider.HookDiagnostics.registerCleanupSettings(this)
         LSPosedStatusHelper.init()
         LSPosedStatusHelper.requestConnection(this)
     }

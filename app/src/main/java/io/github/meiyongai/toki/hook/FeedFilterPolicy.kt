@@ -50,7 +50,12 @@ internal data class FeedEntry(
     val contentDescription: String = "",
     val tags: List<String> = emptyList(),
     val authors: List<String> = emptyList()
-)
+) {
+    // Both local and server-inserted creator cards have a dedicated hide switch.
+    val creatorCard: Boolean get() = awemeType == 4004 || cardType == 49
+    val recommendationCard: Boolean get() = creatorCard || FeedTopicKind.classify(this) != null
+    val timedVideo: Boolean get() = !photo && !live && !recommendationCard
+}
 
 /** 用户指定的闭区间；0 表示未启用该边界。 */
 internal data class FeedRange(val min: Long = 0, val max: Long = 0) {
@@ -123,17 +128,18 @@ internal data class FeedFilterPolicy(
         return when {
             removeTopicRecommendations && FeedTopicKind.classify(entry) != null -> "话题推荐"
             // 与宿主用户推荐卡的选择条件一致：本地条目类型 4004，或服务端卡片类型 49。
-            removeCreatorRecommendations && (entry.awemeType == 4004 || entry.cardType == 49) -> "创作者推荐"
+            removeCreatorRecommendations && entry.creatorCard -> "创作者推荐"
             removeLive && entry.live -> "直播"
             removePhoto && entry.photo -> "图文"
             removeOffline && entry.offline -> "离线"
             // AI 标签属于内容条目，普通视频与照片轮播使用相同标记。
             removeAiGenerated && !entry.live &&
                 (entry.aiLabelType in 1..2 || entry.aiCreatorSegment == "short_drama_aigc") -> "AI生成内容"
-            views.excludes(entry.views) -> "浏览数"
-            likes.excludes(entry.likes) -> "点赞数"
-            !entry.photo && !entry.live && duration != FeedRange() && entry.durationMs <= 0 -> "时长未提供"
-            !entry.photo && duration.excludes(entry.durationMs) -> "视频时长"
+            // Recommendation cards carry zero placeholders instead of post statistics.
+            views.excludes(entry.views) && !entry.recommendationCard -> "浏览数"
+            likes.excludes(entry.likes) && !entry.recommendationCard -> "点赞数"
+            duration != FeedRange() && entry.durationMs <= 0 && entry.timedVideo -> "时长未提供"
+            duration.excludes(entry.durationMs) && entry.timedVideo -> "视频时长"
             matches(listOf(entry.description, entry.contentDescription), keywords.desc, "") -> "文案关键词"
             matches(entry.tags, keywords.tag, "#") -> "标签关键词"
             matches(entry.authors, keywords.author, "@") -> "作者关键词"

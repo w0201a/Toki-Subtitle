@@ -11,6 +11,7 @@ internal class PollTranslationQueue(
     private val render: (Any, Int, String) -> Unit,
     private val report: (String) -> Unit = {},
     private val retryFailures: Boolean = false,
+    private val allowed: () -> Boolean = { true },
 ) : AutoCloseable {
     private class Binding(key: Any, val texts: List<String>) {
         val key = WeakReference(key)
@@ -38,7 +39,7 @@ internal class PollTranslationQueue(
             pending.removeAll { task -> task.binding === old }
             if (active?.binding === old) release()
         }
-        if (!enabled) return
+        if (!enabled || !allowed()) return
         binding.texts.forEachIndexed { index, text ->
             val result = binding.results[index] ?: cache[text]
             if (result != null) {
@@ -81,7 +82,7 @@ internal class PollTranslationQueue(
     }
 
     private fun current(task: Task): Any? = task.binding.key.get()?.takeIf {
-        enabled && !closed && bindings[it] === task.binding
+        enabled && !closed && bindings[it] === task.binding && allowed()
     }
 
     private fun next() {

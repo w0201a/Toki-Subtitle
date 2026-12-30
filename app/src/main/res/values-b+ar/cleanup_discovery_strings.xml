@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">عناصر الواجهة الجديدة</string>
+    <string name="discovery_hint">تظهر هنا العناصر غير المدرجة في القائمة المضمّنة بعد أن يحمّلها TikTok.</string>
+    <string name="discovery_counts">جديد %1$d · الإجمالي %2$d · مخفي %3$d</string>
+    <string name="discovery_new">جديد</string>
+    <string name="discovery_mark_seen">وضع علامة مقروء على النتائج</string>
+    <string name="discovery_profile">الملف الشخصي</string>
+    <string name="discovery_side">الشريط الجانبي للفيديو</string>
+    <string name="discovery_custom">تخفي قواعد المشاركة المخصّصة هذا العنصر أيضًا</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Uued kasutajaliidese elemendid</string>
+    <string name="discovery_hint">Sisseehitatud loendist puuduvad elemendid kuvatakse siin, kui TikTok need laadib.</string>
+    <string name="discovery_counts">Uusi %1$d · Kokku %2$d · Peidetud %3$d</string>
+    <string name="discovery_new">Uus</string>
+    <string name="discovery_mark_seen">Märgi tulemused vaadatuks</string>
+    <string name="discovery_profile">Profiil</string>
+    <string name="discovery_side">Video külgriba</string>
+    <string name="discovery_custom">Peidetud ka kohandatud jagamisreeglite alusel</string>
+</resources>

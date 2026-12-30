@@ -39,7 +39,10 @@ internal object HoldSpeedGestureHook {
                 } finally { sessions.remove(delegate) }
             }
         }
-        fun cancelAll() { sessions.entries().forEach { (delegate, session) -> cancel(delegate, session) } }
+        fun cancelAll() { sessions.entries().forEach { (delegate, session) ->
+            session.cancelled = true
+            cancel(delegate, session)
+        } }
         fun cancelOwner(owner: Any) {
             sessions.entries().filter { it.second.owner.get() === owner }.forEach { (delegate, session) -> cancel(delegate, session) }
         }
@@ -74,9 +77,12 @@ internal object HoldSpeedGestureHook {
         module.trackHook(FEATURE, contract.begin, requiresConfiguration = false).intercept { chain ->
             val owner = chain.thisObject
             val session = owner?.let(sessions::forOwner)
+            val view = session?.view?.get() as? View
+            val delegate = session?.delegate?.get()
             if (session == null) chain.proceed()
-            else if (!closed && !session.cancelled && (session.view.get() as? View)?.isAttachedToWindow == true)
+            else if (!closed && !session.cancelled && view?.isAttachedToWindow == true && delegate != null) {
                 mode.enter { chain.proceed() }
+            }
             else {
                 if (owner != null) cancelOwner(owner)
                 null // A delayed native runnable from our detached/cancelled session must not start speed-up off-screen.
@@ -115,7 +121,9 @@ internal object HoldSpeedGestureHook {
                     sessions.begin(delegate, owner, view)?.let { session ->
                         val detach = object : View.OnAttachStateChangeListener {
                             override fun onViewAttachedToWindow(view: View) = Unit
-                            override fun onViewDetachedFromWindow(view: View) { cancel(delegate, session) }
+                            override fun onViewDetachedFromWindow(view: View) {
+                                cancel(delegate, session)
+                            }
                         }
                         view.addOnAttachStateChangeListener(detach)
                         session.cleanup = AutoCloseable { view.removeOnAttachStateChangeListener(detach) }
@@ -150,10 +158,13 @@ internal object HoldSpeedGestureHook {
         }
         HookRuntime.subscribe(FEATURE) { snapshot ->
             val next = snapshot?.boolean(KEY) == true
-            if (!next && enabled) cancelAll()
+            if (enabled && !next) cancelAll()
             enabled = next
-            if (snapshot != null) HookRuntime.appliedConfiguration(FEATURE, snapshot)
+            if (snapshot != null) {
+                HookRuntime.appliedConfiguration(FEATURE, snapshot, next)
+                HookRuntime.detail(FEATURE, if (next) "已接入原生下滑锁定手势" else "已关闭下滑锁定")
+            }
         }
-        HookRuntime.event(FEATURE, "native downward lock mode registered; ordinary swipes and experiments unchanged outside owned calls")
+        HookRuntime.event(FEATURE, "native edge delegate registered for downward lock")
     }
 }

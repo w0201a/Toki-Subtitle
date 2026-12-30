@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">ইন্টারফেসের নতুন আইটেম</string>
+    <string name="discovery_hint">TikTok লোড করার পর বিল্ট-ইন তালিকার বাইরের আইটেমগুলো এখানে দেখা যাবে।</string>
+    <string name="discovery_counts">নতুন %1$d · মোট %2$d · লুকানো %3$d</string>
+    <string name="discovery_new">নতুন</string>
+    <string name="discovery_mark_seen">ফলাফলগুলো দেখা হয়েছে বলে চিহ্নিত করুন</string>
+    <string name="discovery_profile">প্রোফাইল</string>
+    <string name="discovery_side">ভিডিওর সাইডবার</string>
+    <string name="discovery_custom">শেয়ার করার কাস্টম নিয়মেও এই আইটেমটি লুকানো আছে</string>
+</resources>

@@ -78,4 +78,30 @@ class AnimatedStickerContainersTest {
         assertEquals(0, image.getRGB(0, 0)); assertEquals(0xffff0000.toInt(), image.getRGB(1, 0))
         assertEquals(0xff000000.toInt(), image.getRGB(1, 1))
     }
+    @Test fun androidSrgbProfileIsNotNestedInsideAnimationFrames() {
+        val image = AnimatedStickerFixtures.STATIC_WEBP
+        fun profiled(tag: String, count: Int): ByteArray {
+            val buffer = java.nio.ByteBuffer.allocate(image.size + 18 + count * 136)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buffer.put(image,0,12)
+            buffer.putInt(4,buffer.capacity() - 8)
+            buffer.put("VP8X".toByteArray()).putInt(10).putInt(32)
+            buffer.put(byteArrayOf(1,0,0,1,0,0))
+            repeat(count) { buffer.put(tag.toByteArray()).putInt(128).put(ByteArray(128)) }
+            buffer.put(image,12,image.size - 12)
+            return buffer.array()
+        }
+        val writer = AnimatedStickerContainers.Webp(sequence())
+        writer.frame(profiled("ICCP",1),40)
+        writer.frame(image,80)
+        val output = writer.finish()
+        assertFalse(String(output,Charsets.ISO_8859_1).contains("ICCP"))
+        assertEquals(listOf(40,80),AnimatedStickerData.parse(output).frames.map { it.durationMs })
+        assertThrows(IllegalArgumentException::class.java) {
+            AnimatedStickerContainers.Webp(sequence()).frame(profiled("ICCP",2),40)
+        }
+        assertThrows(IllegalStateException::class.java) {
+            AnimatedStickerContainers.Webp(sequence()).frame(profiled("FAKE",1),40)
+        }
+    }
 }

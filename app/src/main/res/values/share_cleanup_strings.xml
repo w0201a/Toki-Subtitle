@@ -2,7 +2,7 @@
 <resources>
     <string name="share_cleanup_title">Share panel cleanup</string>
     <string name="share_cleanup_choose">Choose individual components to hide</string>
-    <string name="share_cleanup_selected">%1$d named options selected</string>
+    <string name="share_cleanup_selected">%1$d of %2$d selected</string>
     <string name="share_cleanup_hint">Only selected items are hidden. Changes update tracked panels; after the first activation, close and reopen the share panel once. Panel closing and unselected actions stay available.</string>
     <string name="share_cleanup_custom_enabled">Use additional exact action keys</string>
     <string name="share_cleanup_custom_keys">Extra action keys</string>

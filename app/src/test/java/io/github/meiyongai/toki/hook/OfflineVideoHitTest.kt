@@ -51,4 +51,30 @@ class OfflineVideoHitTest {
         assertFalse(OfflineVideoHook.videoHit(video,point[0]+40f,point[1]+40f))
         controller.pause().stop().destroy()
     }
+
+    @Test fun newNativePanelPreventsOpeningASecondLocalDialog() {
+        val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
+        val activity = controller.get()
+        val root = FrameLayout(activity)
+        activity.setContentView(root)
+        val decor = activity.window.decorView
+        fun layout() {
+            decor.measure(View.MeasureSpec.makeMeasureSpec(500, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY))
+            decor.layout(0,0,500,800)
+        }
+        layout()
+        val before = checkNotNull(OfflineMenuWindow.capture(decor))
+        assertTrue(before.unchanged(decor))
+        val sheet = FrameLayout(activity)
+        root.addView(sheet, FrameLayout.LayoutParams(500,350))
+        layout()
+        assertFalse(before.unchanged(decor))
+        sheet.visibility = View.GONE
+        assertTrue(before.unchanged(decor))
+        sheet.visibility = View.VISIBLE
+        assertFalse(before.unchanged(decor))
+        assertNull(OfflineMenuWindow.capture(View(activity)))
+        controller.pause().stop().destroy()
+    }
 }

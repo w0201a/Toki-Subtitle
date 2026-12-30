@@ -33,6 +33,13 @@ internal fun SharePanelCleanupSection() {
     val strings = context.resources
     var open by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    val jump = LocalCleanupJump.current
+    LaunchedEffect(jump) {
+        if (jump?.hit?.section == R.string.share_cleanup_title) {
+            query = jump.hit.filter
+            open = true
+        }
+    }
     var values by remember { mutableStateOf(SharePanelItem.entries.associateWith { ConfigClient.getBoolean(context, it.key) }) }
     var customEnabled by remember { mutableStateOf(ConfigClient.getBoolean(context, SharePanelPolicy.CUSTOM_ENABLED)) }
     var savedCustom by remember { mutableStateOf(ConfigClient.getString(context, SharePanelPolicy.CUSTOM_KEYS, "").orEmpty()) }
@@ -52,10 +59,10 @@ internal fun SharePanelCleanupSection() {
         try { ConfigClient.putBoolean(context, key, value); error = false } catch (_: Exception) { error = true }
     }
     PreferenceSection(title = strings.getString(R.string.share_cleanup_title)) {
-        MorphingPreferenceContainer(shape = getGroupedShape(0, 1), onClick = { open = true }) {
+        MorphingPreferenceContainer(shape = getGroupedShape(0, 1), onClick = { query = ""; open = true }) {
             Column(Modifier.padding(16.dp)) {
                 Text(strings.getString(R.string.share_cleanup_choose))
-                Text(strings.getString(R.string.share_cleanup_selected, values.values.count { it }),
+                Text(strings.getString(R.string.share_cleanup_selected, values.values.count { it }, values.size),
                     style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -80,6 +87,7 @@ internal fun SharePanelCleanupSection() {
                     }
                     Spacer(Modifier.height(12.dp))
                     CompactPreferenceSwitch(title = strings.getString(R.string.share_cleanup_custom_enabled), checked = customEnabled,
+                        modifier = cleanupAnchor(R.string.share_cleanup_custom_enabled),
                         onCheckedChange = { save(SharePanelPolicy.CUSTOM_ENABLED, it) })
                     Text(strings.getString(R.string.share_cleanup_custom_hint), style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(value = customDraft, onValueChange = { customDraft = it },

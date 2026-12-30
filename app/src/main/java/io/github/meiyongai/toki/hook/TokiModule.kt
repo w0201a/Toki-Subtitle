@@ -6,6 +6,7 @@ import android.util.Log
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import io.github.meiyongai.toki.subtitle.provider.ConfigSchema
 import io.github.meiyongai.toki.subtitle.provider.ConfigSnapshot
+import io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
@@ -24,6 +25,7 @@ class TokiModule : XposedModule() {
     private var hostInfo: android.content.pm.ApplicationInfo? = null
     private var hostLoader: ClassLoader? = null
     private var activationInFlight = false
+    private var lastManualToken: String? = null
     private val activateRequested = Runnable { activateLiveFeatures() }
     private val refreshRequested = Runnable {
         if (ConfigClient.isReady) application?.let { refreshConfiguration(it, publish = false) }
@@ -63,6 +65,7 @@ class TokiModule : XposedModule() {
             if (HostScanController.session.status.phase !in setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING)) scheduleLiveActivation()
         })
         HookRuntime.onDispose("HostSession") {
+            CleanupDiscovery.clear()
             activationHandler.removeCallbacks(activateRequested)
             activationHandler.removeCallbacks(refreshRequested)
         }
@@ -72,6 +75,7 @@ class TokiModule : XposedModule() {
 
     /** 诊断使用请求配置，业务只使用会话有效配置；失效是显式状态。 */
     private fun updateConfigurationStatus(effective: ConfigSnapshot?) {
+        CleanupDiscovery.configure(effective?.boolean(CleanupDiscovery.ENABLED))
         val requested = ConfigClient.requestedSnapshotOrNull()
         if (effective == null || requested == null) return
         var restart = false
@@ -135,6 +139,7 @@ class TokiModule : XposedModule() {
         application = app
         HookRuntime.attach(app)
         ConfigClient.attachHostSettings(app)
+        if (processName == app.packageName) CleanupDiscovery.attach(app)
         plan = HostFeaturePlan(ConfigClient.requestedSnapshotOrNull())
         plan.platformFeatures.forEach { if (it !in installed) install(it) }
         if (processName == app.packageName) {
@@ -306,17 +311,50 @@ class TokiModule : XposedModule() {
             plan.directHostFeatures.forEach { if (it !in installed) install(it, loader) }
         }
         val info = param.applicationInfo
-        val manualRequest = processName == param.packageName && HostSymbols.pendingManualRequest(info)
+        if (scanRunning()) return
+        val token = claimManualRequest(info)
+        val manualRequest = token != null
         if (!plan.requiresScan && !manualRequest) {
             if (ConfigClient.isReady) updateConfigurationStatus(ConfigClient.snapshot())
             return
         }
-        val required = if (manualRequest) HostSymbol.entries.toSet() else plan.symbols
-        val loader = param.classLoader
-        if (HostSymbols.initialize(info, processName == param.packageName, required,
-                onCorePrepared = { installAdapted(loader, extensions = false) }) {
-                installAdapted(loader)
-            }) installAdapted(loader)
+        prepareSymbols(info, param.classLoader, token)
+    }
+
+    private fun scanRunning() = HostScanController.session.status.phase in
+        setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING)
+
+    /** Only the main process can start a scan. Mark attempts before IO so a failure notification cannot loop. */
+    private fun claimManualRequest(info: android.content.pm.ApplicationInfo): String? {
+        if (processName != info.packageName) return null
+        val raw = ConfigClient.requestedSnapshotOrNull()?.string(ManualHostAdaptation.KEY)
+        val token = ManualHostAdaptation.token(raw, processName, "")
+        if (token.isEmpty() || token == lastManualToken) return null
+        lastManualToken = token
+        return try {
+            if (token == HostSymbols.completedManualToken(info)) {
+                HostScanController.session.restoreSavedRequest(ManualHostAdaptation.receiptId(processName, token))
+                null
+            } else token
+        } catch (error: Exception) {
+            HookRuntime.failure("HostSymbols", error, "读取手动适配记录失败")
+            HostScanController.session.fail(ManualHostAdaptation.receiptId(processName, token))
+            null
+        }
+    }
+
+    private fun prepareSymbols(info: android.content.pm.ApplicationInfo, loader: ClassLoader, token: String?) {
+        val required = if (token != null) HostSymbol.entries.toSet() else plan.symbols
+        try {
+            if (HostSymbols.initialize(info, processName == info.packageName, required, manualToken = token,
+                    onCorePrepared = { installAdapted(loader, extensions = false) }) {
+                    installAdapted(loader)
+                }) installAdapted(loader)
+        } catch (error: Exception) {
+            if (token == null) throw error
+            // Synchronous preparation already reported the error. Also show it in the host dialog.
+            HostScanController.session.fail(ManualHostAdaptation.receiptId(processName, token))
+        }
     }
 
     /** Environment platform reads need neither host classes nor an unrelated DEX scan, including in child processes. */
@@ -346,7 +384,12 @@ class TokiModule : XposedModule() {
         val info = hostInfo ?: return
         val loader = hostLoader ?: return
         if (processName != app.packageName || !ConfigClient.isReady || activationInFlight) return
-        if (HostScanController.session.status.phase in setOf(HostScanPhase.SCANNING, HostScanPhase.EXTENSIONS, HostScanPhase.SAVING)) return
+        if (scanRunning()) return
+        // A manager can publish the request after package readiness, with all switches unchanged.
+        claimManualRequest(info)?.let { token ->
+            prepareSymbols(info, loader, token)
+            return
+        }
         val requested = ConfigClient.requestedSnapshotOrNull() ?: return
         val candidates = plan.liveCandidates(requested).filter { it !in HostFeaturePlan.platform && it !in installed && HookRuntime.scope(it).active }
         if (candidates.isEmpty()) return

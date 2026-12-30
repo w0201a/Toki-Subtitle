@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_history_hint">每组最多保留 32 个控件标识，包括只出现过一次的入口。不记录消息或搜索词。关闭检测后，各端收到设置时会清空检测记录。标记已读和关闭检测都会保留你的隐藏选择。</string>
+    <string name="discovery_history_cached">未收到 TikTok 的回复，当前显示上次保存的结果。</string>
+    <string name="discovery_restore">恢复</string>
+    <string name="discovery_hide">隐藏</string>
+    <string name="discovery_unavailable">这个标识可能对应共用控件或整块区域，暂时无法单独隐藏。</string>
+    <string name="discovery_selection">已隐藏且未列在当前结果中的入口</string>
+    <string name="discovery_manual_share">分享面板的自定义规则已隐藏此项。如需显示，请在分享面板中修改该规则。</string>
+    <string name="discovery_remove_rule">移除此规则</string>
+    <string name="discovery_action_hint">按项隐藏或恢复，必要时重新进入对应页面。有名称的页面组件和「页面内部净化」共用同一个开关。</string>
+</resources>

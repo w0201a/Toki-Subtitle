@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Item antara muka baharu</string>
+    <string name="discovery_hint">Item di luar senarai terbina dalam muncul di sini selepas dimuatkan oleh TikTok.</string>
+    <string name="discovery_counts">Baharu %1$d · Jumlah %2$d · Tersembunyi %3$d</string>
+    <string name="discovery_new">Baharu</string>
+    <string name="discovery_mark_seen">Tandakan hasil sebagai telah dilihat</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Bar sisi video</string>
+    <string name="discovery_custom">Peraturan perkongsian tersuai turut menyembunyikan item ini</string>
+</resources>

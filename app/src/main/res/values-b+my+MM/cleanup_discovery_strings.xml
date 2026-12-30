@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">မျက်နှာပြင်ပေါ်ရှိ အရာအသစ်များ</string>
+    <string name="discovery_hint">မူလစာရင်းတွင် မပါသောအရာများကို TikTok က ဖွင့်ပြီးနောက် ဤနေရာတွင် ပြပါမည်။</string>
+    <string name="discovery_counts">အသစ် %1$d · စုစုပေါင်း %2$d · ဖျောက်ထားသည် %3$d</string>
+    <string name="discovery_new">အသစ်</string>
+    <string name="discovery_mark_seen">ရလဒ်များကို ကြည့်ပြီးဟု မှတ်သားရန်</string>
+    <string name="discovery_profile">ပရိုဖိုင်</string>
+    <string name="discovery_side">ဗီဒီယိုဘေးဘား</string>
+    <string name="discovery_custom">သင်သတ်မှတ်ထားသော မျှဝေမှုစည်းမျဉ်းများကလည်း ဤအရာကို ဖျောက်ထားသည်</string>
+</resources>

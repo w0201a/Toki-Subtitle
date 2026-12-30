@@ -30,8 +30,22 @@ def prepare(api_aar):
                 target.writestr(item.filename.replace(OLD.decode(),NEW.decode()),relocate_class(source.read(item)))
     for variant in ("main","lspatch"):
         source=ROOT/f"app/src/{variant}/java";dest=ROOT/f"app/build/legacy-src/{variant}"
-        for file in source.rglob("*"):
-            if file.suffix not in (".kt",".java"):continue
+        # A removed source must not survive in the generated Kotlin/Java mirror.
+        # Restrict pruning to this variant and never traverse a redirected output tree.
+        if source.resolve() != source or dest.resolve() != dest or not source.is_dir():
+            raise ValueError("Unexpected legacy source path")
+        inputs = {p.relative_to(source) for p in source.rglob("*")
+                  if p.is_file() and p.suffix in (".kt", ".java")}
+        if not inputs:
+            raise ValueError("Missing source set: " + variant)
+        for stale in dest.rglob("*"):
+            if stale.suffix not in (".kt", ".java") or not stale.is_file():
+                continue
+            if stale.resolve() != stale or not stale.resolve().is_relative_to(dest):
+                raise ValueError("Redirected legacy source")
+            if stale.relative_to(dest) not in inputs:
+                stale.unlink()
+        for file in (source / rel for rel in sorted(inputs)):
             output=dest/file.relative_to(source);output.parent.mkdir(parents=True,exist_ok=True)
             output.write_text(file.read_text(encoding="utf-8").replace("io.github.libxposed.api","io.github.meiyongai.toki.privateapi"),encoding="utf-8")
 if __name__=="__main__":

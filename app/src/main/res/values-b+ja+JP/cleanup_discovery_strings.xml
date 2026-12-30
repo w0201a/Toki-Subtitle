@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">新しい画面項目</string>
+    <string name="discovery_hint">標準リストにない項目は、TikTok で読み込まれるとここに表示されます。</string>
+    <string name="discovery_counts">新着 %1$d 件 · 合計 %2$d 件 · 非表示 %3$d 件</string>
+    <string name="discovery_new">新着</string>
+    <string name="discovery_mark_seen">結果を確認済みにする</string>
+    <string name="discovery_profile">プロフィール</string>
+    <string name="discovery_side">動画のサイドバー</string>
+    <string name="discovery_custom">共有のカスタムルールでも非表示になっています</string>
+</resources>

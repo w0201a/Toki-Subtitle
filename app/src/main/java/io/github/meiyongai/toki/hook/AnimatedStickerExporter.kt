@@ -45,6 +45,7 @@ internal object AnimatedStickerExporter {
             val pixels = if (gif != null) IntArray(source.width * source.height) else null
             operation?.stage(OperationJournal.Step.ANIMATION_DECODE, mapOf("frames" to source.frames.size.toLong(),
                 "width" to source.width.toLong(), "height" to source.height.toLong()))
+            operation?.stage(OperationJournal.Step.CODE_CHECK)
             HostAnimatedStickerDecoder.open(context, loader, source, bytes).use { decoder ->
                 operation?.stage(OperationJournal.Step.ANIMATION_ENCODE, mapOf("frames" to source.frames.size.toLong()))
                 source.frames.forEachIndexed { index, frame ->

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nya gränssnittselement</string>
+    <string name="discovery_hint">Element som saknas i den inbyggda listan visas här när TikTok har läst in dem.</string>
+    <string name="discovery_counts">Nya %1$d · Totalt %2$d · Dolda %3$d</string>
+    <string name="discovery_new">Nytt</string>
+    <string name="discovery_mark_seen">Markera resultaten som visade</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Videons sidopanel</string>
+    <string name="discovery_custom">Döljs också av anpassade delningsregler</string>
+</resources>

@@ -1,6 +1,7 @@
 package io.github.meiyongai.toki.subtitle.ui.component
 
 import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.text.TextLayoutResult
@@ -91,6 +93,54 @@ class MultilingualLayoutTest {
     private var fontScale by mutableStateOf(1f)
     private val representativeTags = setOf("en", "de-DE", "ar", "zh-Hans")
 
+    @Test fun preferenceSpringFramesClampOnlyNegativeCorners() {
+        val size = androidx.compose.ui.geometry.Size(320f, 128f)
+        val density = Density(2.5f)
+        val negative = (-0.00573f).dp
+        for (direction in LayoutDirection.entries) {
+            for (mask in 0..15) {
+                fun radius(bit: Int) = if (mask and bit != 0) negative else bit.dp
+                fun expected(bit: Int) = if (mask and bit != 0) 0.dp else bit.dp
+                val frame = preferenceFrameShape(radius(1), radius(2), radius(4), radius(8))
+                val reference = GroupCornerShape(expected(1), expected(2), expected(4), expected(8))
+                assertEquals(reference.createOutline(size, direction, density), frame.createOutline(size, direction, density))
+            }
+        }
+    }
+
+    @Test fun groupedPreferenceReleaseAndRapidRepressKeepRendering() {
+        var clicks = 0
+        setScene {
+            Column {
+                repeat(3) { index ->
+                    PreferenceItem("Row $index", shape = getGroupedShape(index, 3), onClick = { clicks++ })
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        try {
+            val canvas = Canvas(Bitmap.createBitmap(320, 400, Bitmap.Config.ARGB_8888))
+            fun frames(count: Int) {
+                repeat(count) {
+                    compose.mainClock.advanceTimeByFrame()
+                    compose.runOnUiThread { composeView.draw(canvas) }
+                }
+            }
+            for (index in listOf(0, 1, 1, 2)) {
+                val row = compose.onNodeWithText("Row $index")
+                row.performTouchInput { down(center) }
+                frames(if (index == 1) 4 else 14)
+                row.performTouchInput { up() }
+                frames(if (index == 1) 2 else 24)
+            }
+            frames(36)
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.runOnIdle { assertEquals(4, clicks) }
+    }
+
     /**
      * 无描述的话题与创作者过滤开关在全部语言及放大字体下完整显示，并保持点击交互。
      * @return Unit；无入参。
@@ -118,6 +168,7 @@ class MultilingualLayoutTest {
             for (selected in AppLanguage.entries.filter { it != AppLanguage.SYSTEM }) {
                 for (scale in listOf(1f, 1.5f)) {
                     compose.runOnIdle { language = selected; fontScale = scale }
+                    layoutScene()
                     compose.waitForIdle()
                     if (selected.languageTag in screenshots) {
                         saveScreenshot("$name-${selected.languageTag}-$scale")
@@ -126,6 +177,7 @@ class MultilingualLayoutTest {
                 }
             }
             compose.runOnIdle { language = AppLanguage.ENGLISH; fontScale = 1f }
+            layoutScene()
             compose.onNodeWithText(englishTitle).performClick()
             compose.runOnIdle {
                 assertTrue(checked)
@@ -172,6 +224,7 @@ class MultilingualLayoutTest {
         }
         for (tag in listOf("en", "zh-Hans", "zh-Hant-TW")) for (scale in listOf(1f, 1.5f)) {
             compose.runOnIdle { language = AppLanguage.entries.first { it.languageTag == tag }; fontScale = scale }
+            layoutScene()
             compose.waitForIdle()
             assertNoTextOverflow("manual-dialog/$tag/$scale")
             saveScreenshot("manual-adaptation-$tag-$scale")
@@ -196,7 +249,58 @@ class MultilingualLayoutTest {
         saveScreenshot("manual-adaptation-saved-zh-Hans")
     }
 
-    @Test fun homeDialogSavesAndPublishesAnActualManualRequestWithoutLaunchingHost() {
+    @Test fun monitorDialogRecoversSavedSecondHostBeforeParentLoads() {
+        val (global, trill) = ManualHostAdaptation.packages
+        val activity = controller.get()
+        io.github.meiyongai.toki.subtitle.hook.HostCompatibilityPreview.rememberHost(activity, trill)
+        setScene {
+            io.github.meiyongai.toki.subtitle.ui.screen.ManualHostAdaptationDialog(
+                initialHost = null,
+                loadHosts = { listOf(TikTokInstallStatus(true, global), TikTokInstallStatus(true, trill)) },
+                onDismiss = {}
+            )
+        }
+        waitForHostChoice(trill)
+        compose.onNodeWithTag("manual-host:$trill").assertIsSelected()
+        compose.onNodeWithTag("manual-host:$global").performClick().assertIsSelected()
+        compose.onNodeWithTag("manual-host:$trill").assertIsNotSelected()
+    }
+
+    @Test fun localModeExplainsModuleUpdatesWithoutClaimingFrameworkActivation() {
+        language = AppLanguage.entries.first { it.languageTag == "zh-Hans" }
+        setScene {
+            io.github.meiyongai.toki.subtitle.ui.screen.LSPosedStatusCard(
+                io.github.meiyongai.toki.subtitle.util.LSPosedStatus(),
+                io.github.meiyongai.toki.subtitle.ui.screen.HostRuntimeState(
+                    io.github.meiyongai.toki.subtitle.ui.screen.HostPackageMode.LOCAL_TOKI,
+                    io.github.meiyongai.toki.subtitle.R.string.host_scan_no_response))
+        }
+        compose.onNodeWithText("LSPatch 集成模式").assertExists()
+        compose.onNodeWithText("LSPatch 本地模式").assertDoesNotExist()
+        compose.onNodeWithText("更新独立应用不会替换内嵌模块", substring = true).assertExists()
+        compose.onNodeWithText("尚未收到 TikTok 回应", substring = true).assertExists()
+        compose.onNodeWithText("等待框架配置同步", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("未在 LSPosed", substring = true).assertDoesNotExist()
+    }
+
+    private fun waitForHostChoice(host: String) {
+        // Let the dialog attach before measuring its separate window on the paused looper.
+        compose.waitForIdle()
+        compose.waitUntil(10_000) {
+            org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView?.let { view ->
+                compose.runOnUiThread {
+                    view.measure(android.view.View.MeasureSpec.makeMeasureSpec(320, android.view.View.MeasureSpec.EXACTLY),
+                        android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.AT_MOST))
+                    view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+                }
+            }
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
+            compose.onAllNodesWithTag("manual-host:$host").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test fun homeDialogRestoresAnUnsyncedRequestAndPublishesWithoutLaunchingHost() {
         val host = ManualHostAdaptation.packages[0]
         val activity = controller.get()
         shadowOf(activity.packageManager).installPackage(android.content.pm.PackageInfo().apply {
@@ -214,8 +318,10 @@ class MultilingualLayoutTest {
         for (name in listOf("current", "syncError", "local", "remote")) field(storage, name).set(store, null)
         for (name in listOf("isReady", "host")) field(storage, name).set(store, false)
         io.github.meiyongai.toki.subtitle.provider.ConfigClient.init(activity)
+        // Match the home screen's initial preferences read. The paused Robolectric looper
+        // must finish the initial disk load before the dialog reads it on Dispatchers.IO.
+        assertNull(io.github.meiyongai.toki.subtitle.hook.HostCompatibilityPreview.preferredHost(activity))
         val published = activity.getSharedPreferences("manual-request-published", android.content.Context.MODE_PRIVATE)
-        io.github.meiyongai.toki.subtitle.provider.ConfigClient.connectFramework { published }
         language = AppLanguage.entries.first { it.languageTag == "zh-Hans" }
         setScene {
             HostStatusSection(TikTokInstallStatus(true, host, "47.6.3", 476030), adaptationDialog = { initial, dismiss ->
@@ -225,25 +331,43 @@ class MultilingualLayoutTest {
                     onDismiss = dismiss)
             })
         }
-        compose.onNodeWithText("手动选择适配").performClick()
-        try {
+        fun openDialog() {
+            compose.onNodeWithText("手动选择适配").performClick()
+            try {
+                waitForHostChoice(host)
+            } catch (error: Throwable) {
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = 20)
+                throw AssertionError("Dialog=${dialog?.isShowing}; installed=${io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper.getInstalledTikTokStatuses(activity)}; roots=$roots", error)
+            }
+        }
+        fun waitForPendingState() {
             compose.waitUntil(10_000) {
-                org.robolectric.shadows.ShadowDialog.getLatestDialog()?.window?.decorView?.let { view ->
-                    compose.runOnUiThread {
-                        view.measure(android.view.View.MeasureSpec.makeMeasureSpec(320, android.view.View.MeasureSpec.EXACTLY),
-                            android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.AT_MOST))
-                        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
-                    }
-                }
                 compose.mainClock.advanceTimeByFrame()
                 shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
-                compose.onAllNodesWithTag("manual-host:$host").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasText("重新适配请求已保存在本机，正在等待框架配置同步。"))
+                    .fetchSemanticsNodes().isNotEmpty()
             }
-        } catch (error: Throwable) {
-            val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
-            val roots = compose.onAllNodes(isRoot(), useUnmergedTree = true).printToString(maxDepth = 20)
-            throw AssertionError("Dialog=${dialog?.isShowing}; installed=${io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper.getInstalledTikTokStatuses(activity)}; roots=$roots", error)
         }
+        openDialog()
+        compose.onNodeWithTag("manual-host:$host").assertIsSelected()
+        compose.onNodeWithText("重新适配").assertIsEnabled().performClick()
+        waitForPendingState()
+        compose.onNodeWithTag("manual-host:$host").assertIsEnabled()
+        compose.onNodeWithText("重新适配").assertIsEnabled()
+        compose.onNodeWithText("应用信息").assertDoesNotExist()
+        compose.onNodeWithTag("manual-adaptation-saved").assertDoesNotExist()
+        val stored = io.github.meiyongai.toki.subtitle.provider.ConfigClient.getString(ManualHostAdaptation.KEY, "")
+        assertTrue(ManualHostAdaptation.requested(stored, host))
+        assertNull(published.getString(ManualHostAdaptation.KEY, null))
+        compose.onNodeWithText("关闭").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag("manual-host:$host").assertDoesNotExist()
+        openDialog()
+        waitForPendingState()
+        assertEquals(stored, io.github.meiyongai.toki.subtitle.provider.ConfigClient.getString(ManualHostAdaptation.KEY, ""))
+        assertTrue(io.github.meiyongai.toki.subtitle.provider.ConfigClient.connectFramework { published })
+        assertEquals(stored, published.getString(ManualHostAdaptation.KEY, null))
         compose.onNodeWithTag("manual-host:$host").assertIsSelected()
         compose.onNodeWithText("重新适配").assertIsEnabled().performClick()
         compose.waitUntil(10_000) {
@@ -306,6 +430,7 @@ class MultilingualLayoutTest {
         for (selected in AppLanguage.entries.filter { it != AppLanguage.SYSTEM }) {
             for (scale in listOf(1f, 1.5f)) {
                 compose.runOnIdle { language = selected; fontScale = scale }
+                layoutScene()
                 compose.waitForIdle()
                 assertNoTextOverflow("${selected.languageTag}/$scale")
                 if (selected.languageTag in representativeTags) saveScreenshot("controls-${selected.languageTag}-$scale")
@@ -332,6 +457,7 @@ class MultilingualLayoutTest {
         for (selected in AppLanguage.entries.filter { it.languageTag in representativeTags }) {
             for (scale in listOf(1f, 1.5f)) {
                 compose.runOnIdle { language = selected; fontScale = scale }
+                layoutScene()
                 for (index in listOf(0, 6, 12, 17)) {
                     compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(index)
                     assertNoTextOverflow("status/${selected.languageTag}/$scale/$index")
@@ -359,6 +485,7 @@ class MultilingualLayoutTest {
             for (scale in listOf(1f, 1.5f)) {
                 for (preset in 0..2) {
                     compose.runOnIdle { language = selected; fontScale = scale; page = preset }
+                    layoutScene()
                     compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex)).performScrollToIndex(3)
                     assertNoTextOverflow("preset/$preset/${selected.languageTag}/$scale")
                 }
@@ -425,7 +552,29 @@ class MultilingualLayoutTest {
                 }
             }
         }
+        layoutScene()
         compose.waitForIdle()
+    }
+
+    // In PAUSED mode the decor may be waiting for traversal after a configuration change.
+    // Drive both the activity and its own dialog before asking Espresso for an idle tree.
+    private fun layoutScene() {
+        repeat(2) {
+            compose.mainClock.advanceTimeByFrame()
+            shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(16))
+            compose.runOnUiThread {
+                val activityRoot = controller.get().window.decorView
+                val dialogRoot = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                    ?.takeIf { it.isShowing }?.window?.decorView
+                for (root in listOfNotNull(activityRoot, dialogRoot)) {
+                    val spec = android.view.View.MeasureSpec.EXACTLY
+                    root.measure(android.view.View.MeasureSpec.makeMeasureSpec(320, spec),
+                        android.view.View.MeasureSpec.makeMeasureSpec(1000,
+                            if (root === activityRoot) spec else android.view.View.MeasureSpec.AT_MOST))
+                    root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+                }
+            }
+        }
     }
 
     /**

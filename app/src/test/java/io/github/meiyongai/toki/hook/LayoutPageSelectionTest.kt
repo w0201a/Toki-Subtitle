@@ -4,6 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class LayoutPageSelectionTest {
+    @Test fun dynamicTopSelectionSkipsOnlyAChosenUnknownTabAndRestoresOnDisable() {
+        val tags = listOf("Following", "new_tab", "new_tab_plus", "Shop", "For You")
+        val choices = mutableSetOf("toolbar:new_tab", "top:Shop")
+        fun target(index: Int) = LayoutPageSelection.target(tags, 0, index) { tag ->
+            LayoutCleanupPolicy.hiddenTab(tag, emptySet()) { area, key -> "$area:$key" in choices }
+        }
+        assertEquals(1, target(1))
+        assertEquals(3, target(3))
+        choices.add("top:new_tab")
+        assertEquals(2, target(1))
+        choices.clear()
+        assertEquals(1, target(1))
+    }
+
     private val tabs = listOf("Following", "Shop", "Stem", "For You", "Live")
 
     @Test fun skipsConsecutiveHiddenPagesInBothDirections() {

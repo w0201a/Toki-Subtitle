@@ -148,6 +148,13 @@ internal object OfflineCommentMediaViews {
         dialog.show()
         decode(image, context, snapshot, asset, 2048, { valid() && dialog.isShowing })
     }
+    // A long press on the comment body must reach exactly the same cached
+    // sticker as a long press on its thumbnail, without starting a remote fetch.
+    fun saveSticker(context: Context, snapshot: OfflineCommentData.Snapshot, asset: OfflineCommentData.Media,
+                    loader: ClassLoader, valid: () -> Boolean) {
+        if (asset.kind == OfflineCommentData.MediaKind.STICKER && valid()) save(context, snapshot, asset, loader, valid)
+    }
+
     private fun save(context: Context, snapshot: OfflineCommentData.Snapshot, asset: OfflineCommentData.Media,
         loader: ClassLoader, valid: () -> Boolean) {
         val modes = listOf(StickerExportMode.ORIGINAL, StickerExportMode.PNG, StickerExportMode.JPEG, StickerExportMode.WEBP) +

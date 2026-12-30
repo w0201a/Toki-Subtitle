@@ -11,7 +11,7 @@
     <string name="toki_category_cleanup">界面净化</string>
     <string name="toki_category_cleanup_hint">按组件净化与筛选动态流</string>
     <string name="toki_category_downloads">下载与离线</string>
-    <string name="toki_category_downloads_hint">视频、保存位置与离线内容</string>
+    <string name="toki_category_downloads_hint">视频、保存位置、离线内容与多线程加速</string>
     <string name="toki_category_region">国家与地区</string>
     <string name="toki_category_region_hint">地区、语言与作者位置</string>
     <string name="toki_category_tools">工具与诊断</string>

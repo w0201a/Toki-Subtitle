@@ -103,9 +103,12 @@ class TemplateAnchorContractTest {
         val anchor = Anchor(54)
         val video = Video().apply { anchors = listOf(anchor, Anchor(1, "unrelated")) }
         val owner = Standard().apply { LLJZ = Drawing(frame()).apply { LJIILL = Params(video) } }
-        val contract = TemplateAnchorContract.standardComponent(Standard::class.java, Drawing::class.java, Params::class.java, Anchor::class.java, Video::class.java, setOf(54,110))
+        val contract = TemplateAnchorContract.standardComponent(Standard::class.java, Drawing::class.java, Params::class.java, Anchor::class.java, Video::class.java, setOf(54,106,110))
         assertTrue(contract.current(owner)!!.target)
         assertEquals(io.github.meiyongai.toki.subtitle.model.LayoutElement.ANCHOR_CAPCUT, contract.current(owner)!!.element)
+        anchor.kind = 106
+        assertEquals(io.github.meiyongai.toki.subtitle.model.LayoutElement.ANCHOR_EFFECT, contract.current(owner)!!.element)
+        assertTrue(contract.current(owner)!!.target)
         anchor.kind = 1
         assertFalse(contract.current(owner)!!.target)
         anchor.component = "wrong-component"

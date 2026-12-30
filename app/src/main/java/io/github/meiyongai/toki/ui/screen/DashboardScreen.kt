@@ -87,6 +87,7 @@ import io.github.meiyongai.toki.subtitle.model.CountryOption
 import io.github.meiyongai.toki.subtitle.model.RegionPreset
 import io.github.meiyongai.toki.subtitle.model.RegionPresets
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
+import io.github.meiyongai.toki.subtitle.ui.component.ConfigurablePreferenceItem
 import io.github.meiyongai.toki.subtitle.ui.component.CompactPreferenceActions
 import io.github.meiyongai.toki.subtitle.ui.component.CompactPreferenceCategories
 import io.github.meiyongai.toki.subtitle.ui.component.CompactPreferenceSwitch
@@ -699,6 +700,11 @@ fun DashboardScreen(
         }
 
         if (category == null || category == SettingsCategory.CLEANUP) {
+            val jump = LocalCleanupJump.current
+            androidx.compose.runtime.LaunchedEffect(jump) {
+                if (jump?.hit?.section == R.string.discovery_title) scrollState.scrollTo(0)
+            }
+            CleanupDiscoverySection()
             LayoutCleanupSection()
             SharePanelCleanupSection()
             PageCleanupSection()
@@ -707,6 +713,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(0, 11),
                     title = strings.getString(R.string.feature_remove_ads),
+                    modifier = cleanupAnchor(R.string.feature_remove_ads),
                     checked = isFeedRemoveAdsEnabled,
                     onCheckedChange = { state ->
                         isFeedRemoveAdsEnabled = state
@@ -717,6 +724,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(1, 11),
                     title = strings.getString(R.string.feature_remove_live),
+                    modifier = cleanupAnchor(R.string.feature_remove_live),
                     checked = isFeedRemoveLiveEnabled,
                     onCheckedChange = { state ->
                         isFeedRemoveLiveEnabled = state
@@ -727,6 +735,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(2, 11),
                     title = strings.getString(R.string.feature_remove_photos),
+                    modifier = cleanupAnchor(R.string.feature_remove_photos),
                     checked = isFeedRemoveImageEnabled,
                     onCheckedChange = { state ->
                         isFeedRemoveImageEnabled = state
@@ -737,6 +746,7 @@ fun DashboardScreen(
                 FilterRangeCard(
                     shape = getGroupedShape(3, 11),
                     title = strings.getString(R.string.feature_filter_views),
+                    modifier = cleanupAnchor(R.string.feature_filter_views),
                     enabled = isViewFilterEnabled,
                     onEnabledChange = { state ->
                         isViewFilterEnabled = state
@@ -751,6 +761,7 @@ fun DashboardScreen(
                 FilterRangeCard(
                     shape = getGroupedShape(4, 11),
                     title = strings.getString(R.string.feature_filter_likes),
+                    modifier = cleanupAnchor(R.string.feature_filter_likes),
                     enabled = isLikeFilterEnabled,
                     onEnabledChange = { state ->
                         isLikeFilterEnabled = state
@@ -765,6 +776,7 @@ fun DashboardScreen(
                 FilterRangeCard(
                     shape = getGroupedShape(5, 11),
                     title = strings.getString(R.string.feature_filter_duration),
+                    modifier = cleanupAnchor(R.string.feature_filter_duration),
                     enabled = isDurationFilterEnabled,
                     onEnabledChange = { state ->
                         isDurationFilterEnabled = state
@@ -780,6 +792,7 @@ fun DashboardScreen(
                 FilterKeywordsCard(
                     shape = getGroupedShape(6, 11),
                     title = strings.getString(R.string.feature_filter_keywords),
+                    modifier = cleanupAnchor(R.string.feature_filter_keywords),
                     enabled = isKeywordFilterEnabled,
                     onEnabledChange = { state ->
                         isKeywordFilterEnabled = state
@@ -792,6 +805,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(7, 11),
                     title = strings.getString(R.string.feature_block_offline),
+                    modifier = cleanupAnchor(R.string.feature_block_offline),
                     summary = strings.getString(R.string.feature_block_offline_summary),
                     checked = isBlockOfflineVideoEnabled,
                     onCheckedChange = { state ->
@@ -802,6 +816,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(8, 11),
                     title = strings.getString(R.string.feature_remove_ai),
+                    modifier = cleanupAnchor(R.string.feature_remove_ai),
                     summary = strings.getString(R.string.feature_remove_ai_summary),
                     checked = isRemoveAiGeneratedEnabled,
                     onCheckedChange = { state ->
@@ -812,6 +827,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(9, 11),
                     title = strings.getString(R.string.feature_filter_topics),
+                    modifier = cleanupAnchor(R.string.feature_filter_topics),
                     checked = isRemoveTopicRecommendationsEnabled,
                     onCheckedChange = { state ->
                         isRemoveTopicRecommendationsEnabled = state
@@ -821,6 +837,7 @@ fun DashboardScreen(
                 SwitchPreferenceItem(
                     shape = getGroupedShape(10, 11),
                     title = strings.getString(R.string.feature_filter_creators),
+                    modifier = cleanupAnchor(R.string.feature_filter_creators),
                     checked = isRemoveCreatorRecommendationsEnabled,
                     onCheckedChange = { state ->
                         isRemoveCreatorRecommendationsEnabled = state
@@ -1662,19 +1679,14 @@ private fun DownloadPathCard(
     onClick: () -> Unit
 ) {
     val strings = LocalContext.current.resources
-    MorphingPreferenceContainer(
+    ConfigurablePreferenceItem(
         shape = shape,
-        onClick = onClick
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            CompactPreferenceSwitch(
-                title = strings.getString(R.string.download_paths),
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                summary = strings.getString(R.string.download_paths_summary, videoPath, imagePath)
-            )
-        }
-    }
+        onClick = onClick,
+        title = strings.getString(R.string.download_paths),
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+        summary = strings.getString(R.string.download_paths_summary, videoPath, imagePath)
+    )
 }
 
 /**
@@ -1701,6 +1713,7 @@ private fun DownloadPathCard(
 private fun FilterRangeCard(
     shape: Shape,
     title: String,
+    modifier: Modifier = Modifier,
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     minVal: String,
@@ -1710,27 +1723,23 @@ private fun FilterRangeCard(
     onClick: () -> Unit
 ) {
     val strings = LocalContext.current.resources
-    MorphingPreferenceContainer(
-        shape = shape,
-        onClick = onClick
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            val min = minVal.toLongOrNull()?.takeIf { it > 0 }
-            val max = maxVal.toLongOrNull()?.takeIf { it > 0 }
-            val rangeText = when {
-                min != null && max != null -> strings.getString(R.string.filter_range_both, unitName, min, max, unitSuffix)
-                min != null -> strings.getString(R.string.filter_range_min, unitName, min, unitSuffix)
-                max != null -> strings.getString(R.string.filter_range_max, unitName, max, unitSuffix)
-                else -> strings.getString(R.string.filter_range_unset)
-            }
-            CompactPreferenceSwitch(
-                title = title,
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                summary = rangeText
-            )
-        }
+    val min = minVal.toLongOrNull()?.takeIf { it > 0 }
+    val max = maxVal.toLongOrNull()?.takeIf { it > 0 }
+    val rangeText = when {
+        min != null && max != null -> strings.getString(R.string.filter_range_both, unitName, min, max, unitSuffix)
+        min != null -> strings.getString(R.string.filter_range_min, unitName, min, unitSuffix)
+        max != null -> strings.getString(R.string.filter_range_max, unitName, max, unitSuffix)
+        else -> strings.getString(R.string.filter_range_unset)
     }
+    ConfigurablePreferenceItem(
+        shape = shape,
+        modifier = modifier,
+        onClick = onClick,
+        title = title,
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+        summary = rangeText
+    )
 }
 
 /**
@@ -1756,35 +1765,32 @@ private fun FilterRangeCard(
 private fun FilterKeywordsCard(
     shape: Shape,
     title: String,
+    modifier: Modifier = Modifier,
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     config: KeywordFilterConfig,
     onClick: () -> Unit
 ) {
     val strings = LocalContext.current.resources
-    MorphingPreferenceContainer(
-        shape = shape,
-        onClick = onClick
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            val summaryText = if (config.totalCount == 0) {
-                strings.getString(R.string.keyword_unset)
-            } else {
-                val parts = buildList {
-                    if (config.desc.isNotEmpty()) add(strings.getString(R.string.keyword_description_count, config.desc.size))
-                    if (config.tag.isNotEmpty()) add(strings.getString(R.string.keyword_tag_count, config.tag.size))
-                    if (config.author.isNotEmpty()) add(strings.getString(R.string.keyword_author_count, config.author.size))
-                }
-                strings.getString(R.string.keyword_summary, parts.joinToString(" · "))
-            }
-            CompactPreferenceSwitch(
-                title = title,
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                summary = summaryText
-            )
+    val summaryText = if (config.totalCount == 0) {
+        strings.getString(R.string.keyword_unset)
+    } else {
+        val parts = buildList {
+            if (config.desc.isNotEmpty()) add(strings.getString(R.string.keyword_description_count, config.desc.size))
+            if (config.tag.isNotEmpty()) add(strings.getString(R.string.keyword_tag_count, config.tag.size))
+            if (config.author.isNotEmpty()) add(strings.getString(R.string.keyword_author_count, config.author.size))
         }
+        strings.getString(R.string.keyword_summary, parts.joinToString(" · "))
     }
+    ConfigurablePreferenceItem(
+        shape = shape,
+        modifier = modifier,
+        onClick = onClick,
+        title = title,
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+        summary = summaryText
+    )
 }
 
 /**
@@ -1812,19 +1818,14 @@ private fun VideoDurationAlertCard(
     onClick: () -> Unit
 ) {
     val strings = LocalContext.current.resources
-    MorphingPreferenceContainer(
+    ConfigurablePreferenceItem(
         shape = shape,
-        onClick = onClick
-    ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            CompactPreferenceSwitch(
-                title = strings.getString(R.string.duration_alert_title),
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                summary = strings.getString(R.string.duration_alert_summary, threshold)
-            )
-        }
-    }
+        onClick = onClick,
+        title = strings.getString(R.string.duration_alert_title),
+        checked = enabled,
+        onCheckedChange = onEnabledChange,
+        summary = strings.getString(R.string.duration_alert_summary, threshold)
+    )
 }
 
 

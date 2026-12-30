@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layout_opacity_group">分区不透明度</string>
+    <string name="layout_opacity_inherited">继承的不透明度</string>
+    <string name="layout_opacity_adjust">调整</string>
+    <string name="layout_opacity_reset">恢复继承</string>
+    <string name="layout_opacity_pin">固定当前百分比</string>
+    <string name="layout_opacity_error">无法保存不透明度，请重试。</string>
+    <string name="layout_fade">空闲时渐隐</string>
+    <string name="layout_fade_duration">用 %1$d 秒渐隐至 %2$d%% 不透明度</string>
+    <string name="layout_fade_full">当前为 100%，调低上方不透明度即可看到渐隐。</string>
+    <string name="layout_fade_hint">触摸画面或切换视频后重新显示，再逐渐变淡。</string>
+</resources>

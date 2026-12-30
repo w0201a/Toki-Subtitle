@@ -1,5 +1,6 @@
 package io.github.meiyongai.toki.subtitle.hook
 
+import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import io.github.libxposed.api.XposedModule
@@ -7,10 +8,19 @@ import io.github.meiyongai.toki.subtitle.model.PageCleanupItem
 import io.github.meiyongai.toki.subtitle.provider.ConfigSnapshot
 import java.util.concurrent.Executors
 
-/** Independent page-internal cleanup. Native component lifecycle/data/events always proceed unchanged. */
+/** Page visibility plus optional exclusion of the inbox account provider before widget creation. */
 internal object PageCleanupHook {
     const val FEATURE = "PageCleanupHook"
     @Volatile private var refresh: (() -> Unit)? = null
+    @Volatile private var surfaces: PageSurfaces? = null
+    fun layoutChanged(activity: Activity? = null) {
+        val pages = surfaces ?: return
+        pages.schedule()
+        if (activity != null) {
+            try { pages.beforeRepostDraw(activity); pages.beforeSearchDraw(activity) }
+            catch (_: RuntimeException) { /* A replaced view will be checked by the scheduled scan. */ }
+        }
+    }
     /** Reassert component readiness after generic installation/configuration diagnostics have been updated. */
     fun refreshStatus() { refresh?.invoke() }
     fun init(module: XposedModule, loader: ClassLoader) {
@@ -19,18 +29,42 @@ internal object PageCleanupHook {
             catch (error: Exception) { HookRuntime.event(FEATURE, "component unavailable item=" + item.name + " type=" + error.javaClass.simpleName); null }
             catch (error: LinkageError) { HookRuntime.event(FEATURE, "component unavailable item=" + item.name + " type=" + error.javaClass.simpleName); null }
         }
-        check(contracts.isNotEmpty()) { "No inspected page cleanup contract available" }
+        val layouts = PageCleanupItem.entries.filter { it.surface }
         val main = Handler(Looper.getMainLooper())
         val bindings = PageCleanupBindings(HostViewVisibility.gate)
+        val pages = PageSurfaces(bindings)
+        val recommendations = InboxRecommendation()
+        val providerReady = try {
+            val entry = InboxRecommendation.resolve(loader)
+            module.trackHook(FEATURE, entry).intercept { chain ->
+                recommendations.include { chain.proceed() as Boolean }
+            }
+            true
+        } catch (_: ReflectiveOperationException) { false }
+        catch (_: RuntimeException) { false }
+        catch (_: LinkageError) { false }
+        val repostGuide = RepostGuideLoading()
+        val guideReady = try {
+            for (entry in RepostGuideLoading.resolve(loader)) {
+                module.trackHook(FEATURE, entry).intercept { chain -> repostGuide.load { chain.proceed() } }
+            }
+            true
+        } catch (_: ReflectiveOperationException) { false }
+        catch (_: RuntimeException) { false }
+        catch (_: LinkageError) { false }
+        surfaces = pages
         val worker = Executors.newSingleThreadExecutor { task -> Thread(task, "toki-page-cleanup-check").apply { isDaemon = true } }
         var snapshot: ConfigSnapshot? = null
         var supported = emptySet<PageCleanupItem>()
         var checked = false
         var closed = false
         HookRuntime.onDispose(FEATURE) {
+            recommendations.configure(false)
+            repostGuide.configure(false)
             refresh = null
+            surfaces = null
             worker.shutdownNow()
-            fun restore() { closed = true; bindings.close() }
+            fun restore() { closed = true; pages.close(); bindings.close() }
             if (Looper.myLooper() == main.looper) restore() else main.post { restore() }
         }
         HostViewVisibility.acquire(module, FEATURE)
@@ -39,15 +73,19 @@ internal object PageCleanupHook {
             val requested = PageCleanupItem.entries.filterTo(linkedSetOf()) { snapshot?.boolean(it.key) == true }
             val enabled = requested.intersect(supported)
             val missing = requested - supported
+            recommendations.configure(providerReady && PageCleanupItem.INBOX_ACCOUNTS in enabled)
+            repostGuide.configure(guideReady, enabled)
             bindings.configure(enabled)
+            pages.configure(enabled, checked && snapshot?.boolean(CleanupDiscovery.ENABLED) == true)
+            val guideUnavailable = !guideReady && PageCleanupItem.VIDEO_REPOST_GUIDE in enabled
             HookRuntime.state(FEATURE, when {
                 !checked && requested.isNotEmpty() -> "正在核验页面组件"
-                checked && missing.isNotEmpty() -> "部分功能已注册"
+                checked && (missing.isNotEmpty() || guideUnavailable) -> "部分功能已注册"
                 else -> "已注册"
             })
             HookRuntime.detail(FEATURE, "component contracts=" + contracts.size + " verified items=" + supported.joinToString { it.name } +
                 "; unavailable requested=" + missing.joinToString { it.name } +
-                "; only actual inflated content roots; lifecycle and data unchanged")
+                "; inbox provider available=" + providerReady + "; repost guide loading available=" + guideReady)
             snapshot?.let { HookRuntime.appliedConfiguration(FEATURE, it, enabled.isNotEmpty()) }
         }
         refresh = {
@@ -77,11 +115,19 @@ internal object PageCleanupHook {
         }
         val app = checkNotNull(HookRuntime.hostContext)
         worker.execute {
-            val inspected = PageCleanupCodeGate.verify(app)
+            val inspected = PageCleanupCodeGate.verify(app) {
+                // The guide can be requested while unrelated inbox and LIVE components are still being checked.
+                main.post {
+                    if (!closed && HookRuntime.scope(FEATURE).active) {
+                        supported = setOf(PageCleanupItem.VIDEO_REPOST_GUIDE, PageCleanupItem.VIDEO_REPOST_INFO)
+                        configure()
+                    }
+                }
+            }
             main.post {
                 if (!closed && HookRuntime.scope(FEATURE).active) {
                     checked = true
-                    supported = inspected.intersect(contracts.mapTo(mutableSetOf()) { it.item })
+                    supported = inspected.intersect(contracts.mapTo(mutableSetOf()) { it.item } + layouts)
                     configure()
                 }
             }

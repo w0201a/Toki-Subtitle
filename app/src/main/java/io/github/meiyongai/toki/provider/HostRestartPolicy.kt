@@ -4,6 +4,12 @@ package io.github.meiyongai.toki.subtitle.provider
 internal object HostRestartPolicy {
     val packages = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill")
 
+    /** Only the Binder caller determines the Android user. No shell or caller-supplied command. */
+    fun stopArguments(target: String, callingUid: Int): List<String> {
+        require(target in packages && callingUid >= 0)
+        return listOf("/system/bin/cmd", "activity", "force-stop", "--user", (callingUid / 100000).toString(), target)
+    }
+
     /**
      * 生成仅包含已验证组件和用户编号的重启命令，不接受任意 Shell 参数。
      * @param target 已支持的软件包。

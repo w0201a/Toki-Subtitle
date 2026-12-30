@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Eilimintí nua sa chomhéadan</string>
+    <string name="discovery_hint">Beidh eilimintí nach bhfuil ar an liosta ionsuite le feiceáil anseo nuair a lódálfaidh TikTok iad.</string>
+    <string name="discovery_counts">Nua %1$d · Iomlán %2$d · Folaithe %3$d</string>
+    <string name="discovery_new">Nua</string>
+    <string name="discovery_mark_seen">Marcáil na torthaí mar léite</string>
+    <string name="discovery_profile">Próifíl</string>
+    <string name="discovery_side">Barra taoibh an fhíseáin</string>
+    <string name="discovery_custom">Folaithe ag rialacha saincheaptha comhroinnte freisin</string>
+</resources>

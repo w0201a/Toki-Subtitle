@@ -29,7 +29,8 @@ class IndividualCleanupPolicyTest {
         }
     }
     @Test fun anchorCategoriesAreDisjointAndUnknownTypesStayNative() {
-        val codes = listOf(28, -28, 64, 120, 110, 111, 31, 87, 29, 65, 66, 78, 127)
+        assertEquals(LayoutElement.ANCHOR_EFFECT, TemplateAnchorPolicy.element(106))
+        val codes = listOf(28, -28, 64, 106, 120, 110, 111, 31, 87, 29, 65, 66, 78, 127)
         assertEquals(TemplateAnchorPolicy.controls, codes.mapNotNull(TemplateAnchorPolicy::element).toSet())
         for (unknown in listOf(0, 1, -1, 1100, Int.MIN_VALUE)) assertNull(TemplateAnchorPolicy.element(unknown))
         for (control in TemplateAnchorPolicy.controls) {

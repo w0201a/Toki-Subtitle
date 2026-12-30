@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nové prvky rozhraní</string>
+    <string name="discovery_hint">Jakmile TikTok načte prvky mimo vestavěný seznam, zobrazí se zde.</string>
+    <string name="discovery_counts">Nové %1$d · Celkem %2$d · Skryté %3$d</string>
+    <string name="discovery_new">Nové</string>
+    <string name="discovery_mark_seen">Označit výsledky jako zobrazené</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Postranní panel videa</string>
+    <string name="discovery_custom">Skryto také podle vlastních pravidel sdílení</string>
+</resources>

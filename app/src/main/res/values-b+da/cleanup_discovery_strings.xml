@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Nye elementer i brugerfladen</string>
+    <string name="discovery_hint">Elementer uden for den indbyggede liste vises her, når TikTok har indlæst dem.</string>
+    <string name="discovery_counts">Nye %1$d · I alt %2$d · Skjulte %3$d</string>
+    <string name="discovery_new">Ny</string>
+    <string name="discovery_mark_seen">Markér resultater som set</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Videoens sidepanel</string>
+    <string name="discovery_custom">Også skjult af tilpassede delingsregler</string>
+</resources>

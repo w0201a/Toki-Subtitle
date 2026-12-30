@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import io.github.meiyongai.toki.subtitle.model.SubtitleRenderPolicy
 import io.github.meiyongai.toki.subtitle.model.SubtitleAppearance
 import io.github.meiyongai.toki.subtitle.provider.ConfigSnapshot
 import io.github.meiyongai.toki.subtitle.ui.StyledSubtitleTextView
@@ -30,13 +31,14 @@ fun SubtitleSettings() {
     val defaults = SubtitleAppearance.defaults + mapOf("subtitle_size" to "20", "subtitle_font" to "sans-serif",
         "subtitle_font_asset" to "", "subtitle_weight" to "normal", "subtitle_color" to "#FFFFFFFF",
         "subtitle_background" to "#80000000", "subtitle_background_mode" to "show")
-    var enabled by remember { mutableStateOf(ConfigClient.getBoolean(context, "subtitle_style_enabled")) }
+    var enabled by remember { mutableStateOf(SubtitleRenderPolicy.enabled(ConfigClient.layoutSnapshot(context))) }
     var values by remember { mutableStateOf(defaults.mapValues { (key, fallback) -> ConfigClient.getString(context,key,fallback)!! }) }
+    var saveFailed by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
     var help by remember { mutableStateOf(false) }
     DisposableEffect(context) {
         val subscription = ConfigClient.addStateListener {
-            enabled = ConfigClient.getBoolean(context, "subtitle_style_enabled")
+            enabled = SubtitleRenderPolicy.enabled(ConfigClient.layoutSnapshot(context))
             values = defaults.mapValues { (key,fallback) -> ConfigClient.getString(context,key,fallback)!! }
         }
         onDispose { subscription.close() }
@@ -50,9 +52,14 @@ fun SubtitleSettings() {
                         Text("字体、颜色、位置与双语顺序",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = enabled, onCheckedChange = {
-                        enabled = it; ConfigClient.putBoolean(context, "subtitle_style_enabled", it)
+                        try {
+                            ConfigClient.putValues(context, SubtitleRenderPolicy.master(it))
+                            enabled = it
+                            saveFailed = false
+                        } catch (_: Exception) { saveFailed = true }
                     })
                 }
+                if (saveFailed) Text("字幕显示方式保存失败，请重试", color = MaterialTheme.colorScheme.error)
                 Surface(shape=RoundedCornerShape(14.dp),color=Color(0xFF28282E)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text("字幕样式预览",style=MaterialTheme.typography.labelSmall,color=Color(0xFFB9B9C5))
@@ -108,13 +115,20 @@ internal fun SubtitleDialog(close: () -> Unit) {
     var values by remember { mutableStateOf(defaults.mapValues { (k, v) -> ConfigClient.getString(context, k, v)!! }) }
     var gestures by remember { mutableStateOf(listOf("subtitle_drag_enabled", "subtitle_lock_x", "subtitle_lock_y")
         .associateWith { ConfigClient.getBoolean(context, it) }) }
-    var renderMode by remember { mutableStateOf(ConfigClient.getString(context, "subtitle_render_mode", "native")!!) }
+    var customStyle by remember { mutableStateOf(SubtitleRenderPolicy.tokiBase(ConfigClient.layoutSnapshot(context))) }
     var liveDebug by remember { mutableStateOf(ConfigClient.getBoolean(context, "subtitle_debug_overlay_enabled")) }
     var cacheCleared by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     fun persist(key: String, value: Any) {
         try { ConfigClient.putValues(context, mapOf(key to value)) }
         catch (e: Exception) { error = e.message ?: "实时同步失败" }
+    }
+    fun chooseStyle(custom: Boolean) {
+        try {
+            ConfigClient.putValues(context, SubtitleRenderPolicy.choice(custom, enabled = true))
+            customStyle = custom
+            error = null
+        } catch (_: Exception) { error = "字幕显示方式保存失败，请重试" }
     }
     fun update(key: String, value: String, save: Boolean = true) {
         values = values + (key to value)
@@ -129,7 +143,7 @@ internal fun SubtitleDialog(close: () -> Unit) {
         val subscription = ConfigClient.addStateListener {
             values = defaults.mapValues { (key, fallback) -> ConfigClient.getString(context, key, fallback)!! }
             gestures = gestures.keys.associateWith { ConfigClient.getBoolean(context, it) }
-            renderMode = ConfigClient.getString(context, "subtitle_render_mode", "native")!!
+            customStyle = SubtitleRenderPolicy.tokiBase(ConfigClient.layoutSnapshot(context))
             liveDebug = ConfigClient.getBoolean(context, "subtitle_debug_overlay_enabled")
         }
         onDispose { subscription.close() }
@@ -166,18 +180,21 @@ internal fun SubtitleDialog(close: () -> Unit) {
                         })
                 }
             }
-            Text("方向锁定只影响播放页拖动；仍可在这里手动调整位置。关闭拖动后，长按字幕仍可打开设置。",
+            val hint = when {
+                !gestures.getValue("subtitle_drag_enabled") -> "拖动已关闭，可在上方手动调整位置。"
+                gestures.getValue("subtitle_lock_x") && gestures.getValue("subtitle_lock_y") -> "两个方向都已锁定。解锁一个方向即可拖动。"
+                gestures.getValue("subtitle_lock_x") -> "水平方向已锁定，字幕只能上下拖动。"
+                gestures.getValue("subtitle_lock_y") -> "垂直方向已锁定，字幕只能左右拖动。"
+                else -> "按住字幕文字拖动，松手保存位置。静止长按可打开字幕设置。"
+            }
+            Text(hint,
                 style = MaterialTheme.typography.bodySmall)
             Text("显示方式")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = renderMode == "native", onClick = {
-                    renderMode = "native"; persist("subtitle_render_mode", renderMode)
-                }, label = { Text("跟随 TikTok 原生样式") })
-                FilterChip(selected = renderMode == "custom", onClick = {
-                    renderMode = "custom"; persist("subtitle_render_mode", renderMode)
-                }, label = { Text("Toki 自定义样式") })
+                FilterChip(selected = !customStyle, onClick = { chooseStyle(false) }, label = { Text("跟随 TikTok 原生样式") })
+                FilterChip(selected = customStyle, onClick = { chooseStyle(true) }, label = { Text("Toki 自定义样式") })
             }
-            Text("原生模式保留 TikTok 字幕渲染和系统样式；Toki 只在需要自定义样式、拖动或清屏补帧时绘制字幕层。",
+            Text("选择样式会开启自定义。原生样式沿用视频字体，已设置的字号、颜色、背景和位置继续生效。关闭自定义可恢复原生显示。",
                 style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Column(Modifier.weight(1f)) {
@@ -262,8 +279,10 @@ internal fun SubtitleDialog(close: () -> Unit) {
         }
     }, confirmButton = { TextButton(onClick = {
         try {
-            ConfigClient.putValues(context, values + gestures + mapOf(
-                "subtitle_render_mode" to renderMode,
+            // Do not convert all preview defaults into explicit overrides when closing the dialog.
+            val saved = ConfigClient.layoutSnapshot(context)
+            val overrides = values.filter { (key, value) -> value != defaults[key] || saved.string(key) != null }
+            ConfigClient.putValues(context, overrides + gestures + mapOf(
                 "subtitle_debug_overlay_enabled" to liveDebug))
             close()
         }

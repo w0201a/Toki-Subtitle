@@ -61,6 +61,44 @@ class HostSettingsProviderTest {
         assertEquals(12051, Binder.getCallingUid()) // Calling identity is restored after nested publication.
         listener.close()
     }
+
+    @Test fun standaloneSettingsReachOnlyTheCallingHostAndRespectLaterEdits() {
+        val other = ManualHostAdaptation.packages[1]
+        val first = ManualHostAdaptation.values(null, host, "first").getValue(ManualHostAdaptation.KEY) as String
+        ConfigClient.putValues(context, ManualHostAdaptation.values(first, other, "second") +
+            mapOf("feed_remove_ads" to true, "subtitle_size" to "27"))
+        val reply = provider.call(LocalHostPreferences.METHOD, host, null)
+        assertEquals(12051, Binder.getCallingUid())
+        assertFalse(reply.containsKey(HostSettingsWire.RECEIPTS))
+        val initial = LocalHostPreferences.decode(reply)
+        assertEquals(true, initial["feed_remove_ads"])
+        assertEquals("27", initial["subtitle_size"])
+        assertEquals(first, initial[ManualHostAdaptation.KEY])
+        val revision = initial[ConfigStore.REVISION] as Long
+        ConfigClient.putBoolean(context, "feed_remove_ads", false)
+        ConfigClient.putString(context, "subtitle_size", null)
+        val newer = LocalHostPreferences.decode(provider.call(LocalHostPreferences.METHOD, host, null))
+        assertEquals(false, newer["feed_remove_ads"])
+        assertFalse(newer.containsKey("subtitle_size"))
+        assertEquals(revision + 2, newer[ConfigStore.REVISION])
+        val clocks = ConfigConflictClock.revisions(newer[ConfigConflictClock.KEY_REVISIONS], revision + 2)
+        assertEquals(revision + 1, clocks["feed_remove_ads"])
+        assertEquals(revision + 2, clocks["subtitle_size"])
+    }
+
+    @Test fun localSettingsRefuseImpersonationUnknownCallersAndMalformedSnapshots() {
+        assertThrows(IllegalStateException::class.java) {
+            provider.call(LocalHostPreferences.METHOD, ManualHostAdaptation.packages[1], null)
+        }
+        assertThrows(IllegalStateException::class.java) { provider.call(LocalHostPreferences.METHOD, host, Bundle()) }
+        val reply = provider.call(LocalHostPreferences.METHOD, host, null)
+        reply.putString("unknown", "ignored")
+        assertFalse(LocalHostPreferences.decode(reply).containsKey("unknown"))
+        reply.putLong(ConfigStore.IMPORT_REVISION, Long.MAX_VALUE)
+        assertThrows(IllegalArgumentException::class.java) { LocalHostPreferences.decode(reply) }
+        ShadowBinder.setCallingUid(13007)
+        assertThrows(IllegalStateException::class.java) { provider.call(LocalHostPreferences.METHOD, host, null) }
+    }
     @Test fun rootedHostAlsoPublishesTheMirroredEditToFrameworkPreferences() {
         val remote = context.getSharedPreferences("framework-output", Context.MODE_PRIVATE)
         ConfigClient.connectFramework { remote }

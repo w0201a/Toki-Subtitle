@@ -80,6 +80,40 @@ class ShareListBindingsTest {
     private class ConcreteAdapter : AdapterBase() { override fun setData(values: List<Any?>) = Unit }
     private class UnrelatedAdapter { fun setData(values: List<Any?>) = Unit }
 
+    private open class CommonAdapter { open fun setData(values: List<Any?>) = Unit }
+    private open class ActionAdapter : CommonAdapter()
+    private class ChannelAdapter : CommonAdapter()
+    private class OtherAdapter : CommonAdapter()
+    private class OverrideAdapter : ActionAdapter() {
+        override fun setData(values: List<Any?>) = super.setData(values)
+    }
+
+    @Test fun inheritedSetterDoesNotTouchOtherAdaptersOrOverwriteRestorationOnSuperCall() {
+        val action = ActionAdapter::class.java
+        val channel = ChannelAdapter::class.java
+        val inherited = SharePanelCleanupHook.dataMethod(action, action)
+        val child = OverrideAdapter()
+        val childSetter = SharePanelCleanupHook.dataMethod(child.javaClass, action)
+        assertTrue(SharePanelCleanupHook.handlesSetter(ActionAdapter(), inherited, action, channel))
+        assertTrue(SharePanelCleanupHook.handlesSetter(ChannelAdapter(), inherited, action, channel))
+        assertFalse(SharePanelCleanupHook.handlesSetter(OtherAdapter(), inherited, action, channel))
+        assertFalse(SharePanelCleanupHook.handlesSetter(null, inherited, action, channel))
+        val native = listOf(Item("copy"), Item("report"))
+        var restored: List<Any?>? = null
+        val bindings = ShareListBindings(::key, { _, values -> restored = values })
+        bindings.configure(setOf("report"))
+        var values: List<Any?> = native
+        for (method in listOf(childSetter, inherited)) {
+            if (SharePanelCleanupHook.handlesSetter(child, method, action, channel)) {
+                values = bindings.incoming(child, values)
+            }
+        }
+        assertEquals(listOf(native.first()), values)
+        bindings.configure(emptySet())
+        assertEquals(native, restored)
+        bindings.close()
+    }
+
     @Test fun onlyConcreteMethodsFromTheVerifiedAdapterHierarchyCanBeHooked() {
         val method = SharePanelCleanupHook.dataMethod(ConcreteAdapter::class.java, AdapterBase::class.java)
         assertEquals("setData", method.name)

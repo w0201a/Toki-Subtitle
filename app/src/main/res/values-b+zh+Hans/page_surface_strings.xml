@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="page_cleanup_video">视频页</string>
+    <string name="page_hide_video_repost_guide">隐藏“转发给粉丝”</string>
+    <string name="page_hide_video_repost_guide_hint">阻止加载创作者名称上方的转发提示，隐藏转发头像旁的铅笔引导气泡。保留头像、已发布的转发附言、编辑按钮和分享菜单。</string>
+    <string name="page_hide_search_detail_bar">隐藏视频详情页顶部搜索栏</string>
+    <string name="page_hide_search_detail_bar_hint">保留返回键。视频底部的搜索推荐可在布局净化中单独隐藏。</string>
+    <string name="page_hide_search_suggestions">隐藏猜你喜欢（含推荐区热词）</string>
+    <string name="page_hide_search_suggestions_hint">仅隐藏独立的猜你喜欢卡片和卡片内的热词。与热榜共用一块区域时保留。</string>
+    <string name="page_hide_search_history">隐藏搜索历史记录</string>
+    <string name="page_hide_search_history_hint">仅隐藏搜索页的历史记录区域，保留已保存的搜索记录。</string>
+    <string name="page_hide_inbox_accounts">隐藏收件箱推荐账号</string>
+    <string name="page_hide_inbox_accounts_hint">仅隐藏收件箱内的账号推荐，保留会话和关注关系。</string>
+    <string name="page_hide_inbox_horizontal">隐藏收件箱顶部横排内容</string>
+    <string name="page_hide_inbox_horizontal_hint">隐藏消息列表上方整行可左右滑动的内容，保留消息列表。</string>
+    <string name="page_hide_inbox_filter_guide">隐藏筛选标签引导</string>
+    <string name="page_hide_inbox_filter_guide_hint">保留收件箱的筛选标签和当前筛选条件。</string>
+    <string name="page_hide_inbox_follow_guide">隐藏关注引导</string>
+    <string name="page_hide_inbox_follow_guide_hint">隐藏收件箱的关注提示和指示箭头，保留关注按钮。</string>
+    <string name="page_hide_inbox_archive_guide">隐藏自动归档引导</string>
+    <string name="page_hide_inbox_archive_guide_hint">仅隐藏提示卡片，保留自动归档设置和已归档的会话。</string>
+    <string name="page_hide_search_trends">隐藏热门搜索和搜索热榜</string>
+    <string name="page_hide_search_trends_hint">隐藏独立的热搜区域，保留搜索历史。无法与其他内容分开的列表会保留。</string>
+    <string name="page_hide_inbox_contacts">隐藏收件箱联系人提示</string>
+    <string name="page_hide_inbox_contacts_hint">仅隐藏联系人提示，保留会话，不更改通讯录权限。</string>
+    <string name="page_hide_inbox_banner">隐藏收件箱提示横幅</string>
+    <string name="page_hide_inbox_banner_hint">仅隐藏已识别的可关闭提示横幅，保留标题栏和消息列表。</string>
+    <string name="page_hide_video_repost_info">隐藏“谁转发了此视频”</string>
+    <string name="page_hide_video_repost_info_hint">隐藏创作者名称上方的转发人、头像和转发附言。转发引导仍由单独开关控制，保留评论框和分享操作。</string>
+</resources>

@@ -280,6 +280,15 @@ class HookStatusModelTest {
         assertSame(second, currentHookSession(listOf(second, first, auxiliary)))
     }
 
+    @Test fun selectedHostNeverBorrowsAnotherMainProcessReport() {
+        val global = process(emptyMap())
+        val trill = global.copy(process = "com.ss.android.ugc.trill", updated = 2000)
+        val push = global.copy(process = global.process + ":push", updated = 3000)
+        assertSame(global, currentHookSession(listOf(trill, push, global), global.process))
+        assertSame(trill, currentHookSession(listOf(trill, push, global), trill.process))
+        assertNull(currentHookSession(listOf(trill, push), global.process))
+    }
+
     /**
      * 验证没有主进程时显示无记录，而不是拼凑辅助进程报告。
      * @return Unit；无入参。

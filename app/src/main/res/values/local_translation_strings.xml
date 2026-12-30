@@ -2,7 +2,8 @@
 <resources>
     <string name="local_translation_section">Translation network control (optional)</string>
     <string name="local_translation_enable">Toki translations and subtitle files: local data only</string>
-    <string name="local_translation_summary">Off by default: online translation and missing subtitle data may be requested when connected; saved caches are used when disconnected. Enable this option to force local data only. Missing translations or local engines retain the original with a notice. This controls Toki translation/caption requests, not TikTok’s own traffic; video cache export remains separate.</string>
+    <string name="local_translation_scope">Playback, subtitles and manual translation use local data only. Background comment caching has its own network switch.</string>
+    <string name="local_translation_summary">Off by default. When enabled, playback translation, subtitle requests and manual translation use local data only. Missing translations keep the original. The separate download cache switch permits background requests for comments, replies, translations and images while connected. This setting does not control TikTok traffic or local video exports.</string>
     <string name="local_translation_unavailable">No cached translation or ready local engine is available, and online translation is currently unavailable. The original is retained. Check connectivity or the local-data-only setting.</string>
     <string name="local_caption_unavailable">No local subtitle file is available for this track, and it cannot currently be fetched online. Retry when connected; local-data-only mode prevents remote fetching.</string>
 </resources>

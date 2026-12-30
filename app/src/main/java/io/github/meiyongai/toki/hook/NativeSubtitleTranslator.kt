@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import io.github.meiyongai.toki.subtitle.model.SubtitleRenderPolicy
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
 import java.util.Base64
 import java.lang.reflect.Proxy
@@ -105,6 +106,8 @@ internal class NativeSubtitleTranslator(
     private var background: Job? = null
     private val ahead = ArrayDeque<Job>()
     private val trackPrefetch = CaptionPrefetch(this)
+    internal var timelineUpdated: ((String) -> Unit)? = null
+    internal var allowLookAhead: () -> Boolean = { true }
     var upcomingTracks: (String, Int) -> List<FeedCaptionLookAhead.Track> = { _, _ -> emptyList() }
     private var nextRequestAt = 0L
     private var nextForegroundAt = 0L
@@ -323,7 +326,7 @@ internal class NativeSubtitleTranslator(
         try { subscription?.close() } catch (_: Exception) { }
     }
 
-    override fun close() { flushCache(); closed = true; cancel(); trackPrefetch.close(); cache.clear() }
+    override fun close() { timelineUpdated = null; flushCache(); closed = true; cancel(); trackPrefetch.close(); cache.clear() }
 
     internal fun completed(video: String, texts: List<String>) = cache.complete(video, texts, trackIdentity(video))
     internal fun expect(video: String, texts: List<String>) {
@@ -386,6 +389,14 @@ internal class NativeSubtitleTranslator(
         private val trackLanguages = object : LinkedHashMap<String, String>(256, .75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 128
         }
+        private val hostVisibility = object : LinkedHashMap<String, Boolean>(128, .75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 128
+        }
+        @Synchronized fun noteCaptionsEnabled(video: String, enabled: Boolean) {
+            if (video.isNotBlank() && video != "?") hostVisibility[video] = enabled
+        }
+        @Synchronized private fun captionsEnabled(video: String): Boolean? = hostVisibility[video]
+
         @Synchronized fun noteTrack(videoId: String, language: String?) {
             if (language == null) trackLanguages.remove(videoId) else trackLanguages[videoId] = language
         }
@@ -412,9 +423,17 @@ internal class NativeSubtitleTranslator(
             return NativeSubtitleTranslator(enabled = { videoId ->
                 captionEnabled(videoId) &&
                     ConfigClient.getString("subtitle_text_mode", "translated") != "original" &&
-                    ConfigClient.getString("subtitle_render_mode", "native") == "custom"
+                    (SubtitleRenderPolicy.styled(ConfigClient.snapshot()) ||
+                        ConfigClient.getString("subtitle_text_mode", "translated") == "bilingual")
             }, translate = transport(loader), report = { HookRuntime.event("NativeSubtitleTranslation", it) },
-                timelineEnabled = ::captionEnabled)
+                timelineEnabled = { id ->
+                    val settings = ConfigClient.snapshot()
+                    val visible = captionsEnabled(id)
+                    OfflineCaptionDownloads.original(settings, visible, id) ||
+                        SubtitleRenderPolicy.timeline(SubtitleRenderPolicy.styled(settings), visible) { captionEnabled(id) }
+                }).also { translator ->
+                    translator.allowLookAhead = { ConfigClient.getBoolean("video_translate_enabled") }
+                }
         }
 
         /** 独立请求通道，供评论投票使用；不进入视频字幕的排程或预读队列。 */

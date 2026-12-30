@@ -48,14 +48,22 @@ internal object QuickCommentCleanupHook {
         check(contracts.isNotEmpty()) { "No verified quick-comment binding available" }
         val main = Handler(Looper.getMainLooper())
         val gate = HostViewVisibility.gate
+        val opacity = HostLayoutOpacity.acquire(module, FEATURE)
+        val element = LayoutElement.QUICK_COMMENT
         val owner = CleanViewGate.Owner(hiddenVisibility = View.GONE)
         val tracked = WeakHashMap<View, Unit>()
         var closed = false
         val detach = object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(view: View) {
-                if (!closed) { gate.bind(owner, view); gate.refresh(view) }
+                if (!closed) {
+                    opacity?.bind(view, element.group, element, FEATURE)
+                    gate.bind(owner, view); gate.refresh(view)
+                }
             }
-            override fun onViewDetachedFromWindow(view: View) { gate.unbind(owner, view) }
+            override fun onViewDetachedFromWindow(view: View) {
+                opacity?.bind(view, null, owner = FEATURE)
+                gate.unbind(owner, view)
+            }
         }
         HostViewVisibility.acquire(module, FEATURE)
         fun bind(instance: Any, root: View?, contract: Contract) {
@@ -68,6 +76,7 @@ internal object QuickCommentCleanupHook {
                 if (view !in tracked && tracked.size >= 384) return@forEach
                 if (view !in tracked) view.addOnAttachStateChangeListener(detach)
                 tracked[view] = Unit
+                opacity?.bind(view, element.group, element, FEATURE)
                 gate.bind(owner, view)
                 gate.refresh(view)
             }

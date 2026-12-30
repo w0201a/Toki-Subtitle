@@ -18,8 +18,9 @@ internal object OfflineCommentMediaStore {
     private fun digest(bytes: ByteArray) = DigestHex.encode(MessageDigest.getInstance("SHA-256").digest(bytes))
     private val listeners = java.util.concurrent.CopyOnWriteArraySet<() -> Unit>()
     fun observe(listener: () -> Unit): AutoCloseable { listeners += listener; return AutoCloseable { listeners -= listener } }
-    private val verified = object : LinkedHashMap<String, Pair<Long, Long>>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, Long>>?) = size > 512
+    private data class FileStamp(val bytesTime: Long, val bytesSize: Long, val recordTime: Long, val recordSize: Long)
+    private val verified = object : LinkedHashMap<String, FileStamp>(128, .75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, FileStamp>?) = size > 512
     }
     fun referenceLegacy(context:Context,scope:String,video:String,legacy:String) {
         if(scope==legacy)return
@@ -43,7 +44,7 @@ internal object OfflineCommentMediaStore {
         val file = File(dir, asset.id + ".bin"); val record = File(dir, asset.id + ".json")
         if (!file.isFile || !record.isFile || record.length() !in 1..4096L || file.length() !in 1..CommentStickerMedia.MAX_BYTES.toLong()) return null
         check(file.canonicalFile.parentFile == dir.canonicalFile && record.canonicalFile.parentFile == dir.canonicalFile)
-        val stamp = file.lastModified() to file.length()
+        val stamp = FileStamp(file.lastModified(), file.length(), record.lastModified(), record.length())
         if (verified[file.absolutePath] == stamp) return file
         val metadata = try { JSONObject(record.readText(Charsets.UTF_8)) } catch (_: Exception) { return null }
         val bytes = file.readBytes()

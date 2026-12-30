@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="page_cleanup_video">Video page</string>
+    <string name="page_hide_video_repost_guide">Hide “Repost to followers”</string>
+    <string name="page_hide_video_repost_guide_hint">Blocks the repost prompt above the creator and hides the pencil bubble beside the repost avatar. Keeps the avatar, published notes, edit button and Share menu.</string>
+    <string name="page_hide_search_detail_bar">Hide the top search bar on video details</string>
+    <string name="page_hide_search_detail_bar_hint">Keeps the back button and the search suggestions below the video.</string>
+    <string name="page_hide_search_suggestions">Hide suggested searches</string>
+    <string name="page_hide_search_suggestions_hint">Hides suggestions and their popular terms only when they form a separate card. A shared section stays visible.</string>
+    <string name="page_hide_search_history">Hide search history</string>
+    <string name="page_hide_search_history_hint">Hides the history section on the search page. Your saved searches are kept.</string>
+    <string name="page_hide_inbox_accounts">Hide suggested accounts in the inbox</string>
+    <string name="page_hide_inbox_accounts_hint">Hides account recommendations in the inbox. Your conversations and follows stay intact.</string>
+    <string name="page_hide_inbox_horizontal">Hide the top row in the inbox</string>
+    <string name="page_hide_inbox_horizontal_hint">Hides the entire horizontally scrolling row above the message list.</string>
+    <string name="page_hide_inbox_filter_guide">Hide the filter tab tip</string>
+    <string name="page_hide_inbox_filter_guide_hint">Keeps the inbox filter tabs and your current selection.</string>
+    <string name="page_hide_inbox_follow_guide">Hide the follow tip</string>
+    <string name="page_hide_inbox_follow_guide_hint">Hides the inbox tip and its pointer. Follow buttons remain available.</string>
+    <string name="page_hide_inbox_archive_guide">Hide the auto-archive tip</string>
+    <string name="page_hide_inbox_archive_guide_hint">Keeps your auto-archive settings and archived conversations.</string>
+    <string name="page_hide_search_trends">Hide trending searches and hot lists</string>
+    <string name="page_hide_search_trends_hint">Hides separate trending sections. Keeps search history and any shared list that cannot be separated.</string>
+    <string name="page_hide_inbox_contacts">Hide the inbox contacts prompt</string>
+    <string name="page_hide_inbox_contacts_hint">Hides the prompt without changing contact permissions or conversations.</string>
+    <string name="page_hide_inbox_banner">Hide the inbox notice banner</string>
+    <string name="page_hide_inbox_banner_hint">Hides the identified dismissible banner only. The inbox header and conversations stay visible.</string>
+    <string name="page_hide_video_repost_info">Hide who reposted the video</string>
+    <string name="page_hide_video_repost_info_hint">Hide the repost attribution, avatars and notes above the creator. The repost prompt, comment box and sharing controls are separate.</string>
+</resources>

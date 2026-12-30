@@ -82,4 +82,25 @@ class OfflineCommentBatchArchiveTest {
         assertTrue(OfflineCommentArchive.translationsReady(app, account, "language", "zh-hans"))
         assertNotNull(OfflineCommentArchive.nextTranslation(app, account, "language", "en"))
     }
+
+    @Test fun cutSourceDoesNotStarveLaterRowsOrFalselyComplete() {
+        val video = "cut-first"
+        val quotas = OfflineCommentBudget.Quotas(10, 5, 3)
+        OfflineCommentArchive.save(app, page(video, listOf(comment("cut").copy(sourceTruncated = true), comment("next"))), 0)
+        val work = OfflineCommentArchive.nextTranslation(app, account, video, "zh-hans", 10, quotas)!!
+        assertEquals("next", work.row.id)
+        assertTrue(OfflineCommentArchive.commitTranslation(app, account, video, work.row, "zh-hans", "译文") { true })
+        assertFalse(OfflineCommentArchive.translationsReady(app, account, video, "zh-hans", 10, quotas))
+        assertTrue(OfflineCommentArchive.nextTranslation(app, account, video, "zh-hans", 10, quotas)!!.row.sourceTruncated)
+    }
+
+    @Test fun overlappingAndNestedPagesShareTheirRootBudget() {
+        val video = "quota-window"
+        val first = comment("a", parent = "p")
+        OfflineCommentArchive.save(app, page(video, listOf(comment("p"), first, comment("q"))), 0)
+        OfflineCommentArchive.save(app, page(video, listOf(first, comment("b", parent = "a"), comment("c", parent = "p"))), 0, "p")
+        OfflineCommentArchive.save(app, page(video, listOf(comment("d", parent = "q"))), 0, "q")
+        val result = OfflineCommentArchive.scoped(app, account, video, OfflineCommentBudget.Quotas(2, 3, 2))!!
+        assertEquals(setOf("p", "q", "a", "b", "d"), result.snapshot.rows.map { it.id }.toSet())
+    }
 }

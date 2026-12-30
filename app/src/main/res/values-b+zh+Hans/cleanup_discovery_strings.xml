@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">新增入口检测</string>
+    <string name="discovery_hint">开启后，在 TikTok 打开对应页面，再回到这里刷新。未收录的入口会保留原样。个人页以第一次读到的菜单为基准。</string>
+    <string name="discovery_counts">新增 %1$d · 共 %2$d 项 · 已屏蔽 %3$d 项</string>
+    <string name="discovery_new">新增</string>
+    <string name="discovery_mark_seen">标记结果为已读</string>
+    <string name="discovery_profile">个人页</string>
+    <string name="discovery_side">视频侧边栏</string>
+    <string name="discovery_custom">分享面板的自定义规则也会隐藏此项</string>
+    <string name="discovery_toolbar">工具栏</string>
+</resources>

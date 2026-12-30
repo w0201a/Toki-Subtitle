@@ -9,9 +9,16 @@ import java.security.MessageDigest
 internal class HostOfflineComments(private val loader: ClassLoader) {
     private val reflected = lazy { Contract(loader) }
     private val media = lazy { OfflineCommentMediaReader(loader) }
+    private val activeAccount by lazy { Account(loader) }
+
+    /** Only in-flight online translations are user-specific. Offline storage stays device-local. */
+    fun translationAccount(context: Context): String {
+        if (!OfflineCommentCodeGate.verify(context)) throw OfflineCommentData.Unavailable(OfflineCommentData.Failure.UNSUPPORTED)
+        return accountToken(activeAccount.current())
+    }
 
     fun accountMatches(token: String): Boolean = try {
-        token == LOCAL_SCOPE || token == accountToken(reflected.value.account())
+        token == LOCAL_SCOPE || token == accountToken(activeAccount.current())
     } catch (_: Exception) { false } catch (_: LinkageError) { false }
 
     fun read(context: Context, video: String, active: () -> Boolean): OfflineCommentData.Snapshot {
@@ -23,7 +30,7 @@ internal class HostOfflineComments(private val loader: ClassLoader) {
         if (!OfflineCommentCodeGate.verify(context)) throw OfflineCommentData.Unavailable(OfflineCommentData.Failure.UNSUPPORTED)
         require(video.matches(Regex("[A-Za-z0-9_-]{1,128}")))
         val contract = reflected.value
-        val account = contract.account()
+        val account = activeAccount.current()
         OfflineCommentArchive.window(context, accountToken(account), video)?.let { return it.snapshot.copy(account=LOCAL_SCOPE) }
         val repo = contract.repo.invoke(null, "offline_comment_" + account)
         val raw = contract.getString.invoke(repo, "snap_" + video, null) as? String
@@ -111,17 +118,21 @@ internal class HostOfflineComments(private val loader: ClassLoader) {
             (contract.cursor.invoke(response) as Long).takeIf{it>=0},truncated)
     }
 
+    private class Account(loader: ClassLoader) {
+        private val store = Class.forName("X.0XJH", false, loader)
+        private val accountId = store.getDeclaredMethod("LJIIJ").apply {
+            check(returnType == String::class.java && Modifier.isStatic(modifiers)); isAccessible = true
+        }
+        fun current(): String = (accountId.invoke(null) as? String)?.takeIf {
+            it.length <= 128 && it.matches(Regex("[0-9]+|guest"))
+        } ?: throw OfflineCommentData.Unavailable(OfflineCommentData.Failure.ACCOUNT_CHANGED)
+    }
+
     private class Contract(private val loader: ClassLoader) {
         private fun type(name: String) = Class.forName(name, false, loader)
         private fun method(owner: Class<*>, name: String, result: Class<*>, vararg arguments: Class<*>): Method =
             owner.getMethod(name, *arguments).apply { check(returnType == result && !Modifier.isStatic(modifiers)); isAccessible = true }
         private val store = type("X.0XJH")
-        private val accountId = store.getDeclaredMethod("LJIIJ").apply {
-            check(returnType == String::class.java && Modifier.isStatic(modifiers)); isAccessible = true
-        }
-        fun account(): String = (accountId.invoke(null) as? String)?.takeIf {
-            it.length <= 128 && it.matches(Regex("[0-9]+|guest"))
-        } ?: throw OfflineCommentData.Unavailable(OfflineCommentData.Failure.ACCOUNT_CHANGED)
         private val keva = type("com.bytedance.keva.Keva")
         val repo = keva.getDeclaredMethod("getRepo", String::class.java).apply {
             check(returnType == keva && Modifier.isStatic(modifiers)); isAccessible = true

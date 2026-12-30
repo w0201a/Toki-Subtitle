@@ -32,7 +32,7 @@ internal fun LocalTranslationSection() {
     PreferenceSection(title = context.getString(R.string.local_translation_section)) {
         Surface(shape=RoundedCornerShape(18.dp),color=MaterialTheme.colorScheme.surfaceContainer) {
         CompactPreferenceSwitch(title = context.getString(R.string.local_translation_enable),
-            summary = "开启后，翻译与字幕请求只读本地；此选项不限制TikTok自身流量或独立的视频缓存。", checked = enabled,
+            summary = context.getString(R.string.local_translation_scope), checked = enabled,
             modifier = Modifier.padding(12.dp), onCheckedChange = {
                 try { ConfigClient.putBoolean(context, TranslationNetworkPolicy.KEY, it); failed = false }
                 catch (_: Exception) { failed = true }

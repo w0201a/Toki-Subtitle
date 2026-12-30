@@ -9,6 +9,17 @@ import org.junit.Test
 
 /** 配置文件的完整往返、默认值、类型边界和失败不修改输入测试。 */
 class ConfigArchiveTest {
+    @Test fun parallelRequestsAreManualAndCannotBeEnabledByAnImport() {
+        val key = ConfigSchema.PARALLEL_DOWNLOADS
+        assertFalse(ConfigSchema.booleanDefault(key))
+        assertFalse(ConfigSnapshot(mapOf("offline_video_controls_enabled" to true, "offline_comment_download_cache" to true)).boolean(key))
+        assertTrue(ConfigSnapshot(ConfigSchema.validate(mapOf(key to true))).boolean(key))
+        assertFalse(ConfigSnapshot(mapOf(key to true)).hasEnabledFeatures())
+        assertFalse(ConfigArchive.decode(document("""{"$key":true}""")).containsKey(key))
+        assertEquals(mapOf("subtitle_lock_y" to true), ConfigArchive.read(ByteArrayInputStream(
+            ConfigArchive.encode(mapOf(key to true, "subtitle_lock_y" to true)))))
+    }
+
     @Test fun subtitleNativeModeIsDefaultAndDebugRemainsOptIn() {
         assertFalse(ConfigSchema.booleanDefault("subtitle_debug_overlay_enabled"))
         assertEquals("native", ConfigSchema.validate(mapOf("subtitle_render_mode" to "native"))["subtitle_render_mode"])

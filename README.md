@@ -1,6 +1,22 @@
 # Toki
 
-## Toki 2.1.23 production release /143 — Root required
+## Toki Subtitle 2.1.66 (186) · Stable
+
+**Rootless installations require [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest).** Use LSPosed on rooted devices. Install the [Universal APK](https://github.com/w0201a/Toki-Subtitle/releases/download/v2.1.66/Toki-Subtitle-2.1.66-universal-release.apk), reopen TikTok, then check the loaded version in Toki. The manager is distributed separately.
+
+[What changed since v2.1.23](RELEASE_NOTES_2.1.66.md) · [SHA-256](SHA256SUMS-2.1.66.txt) · [简体中文](README.zh-CN.md)
+
+New features include per-control fading, entry discovery, player-relative subtitles, individual comment translation controls, optional parallel downloads and panorama export. An in-place upgrade was tested on a configured rootless device with TikTok 47.6.3. See the release notes for limitations and the [feature list](docs/FEATURE_STATUS_ZH.md) for details.
+
+## Historical development · Toki 2.1.29 /149
+
+Completed translations of comments and replies get a separate “Translated” badge. Copied and cached text stays unchanged. Subtitles stay within the visible player area, and status bar hiding follows the playing video across swipes. Device verification is pending.
+
+This source snapshot is a local development candidate. It unifies native-caption and Toki subtitle ownership across renderer callbacks, playback-timeline fallback, video changes and delayed native frames. Subtitle dragging and long-press settings remain page-local. Unknown cleanup controls discovered after a TikTok update stay visible and are recorded for review instead of being guessed or hidden.
+
+Long presses stay on the same player page across cue changes. Under Cleanup, enable entry discovery and refresh after visiting the relevant menus. This also checks recently loaded side menus that were empty at creation. The first group of profile menu IDs establishes a baseline. Playback, drag, long-press, restoration and live menu changes still need device verification. The existing Root requirement for the published release remains in force.
+
+## Historical release 2.1.23 /143 — Root required
 
 > **This version cannot be used without root. A rooted device with LSPosed is required. Rootless injection is still unavailable.** Companion activation alone is not proof of working features.
 
@@ -154,6 +170,14 @@ TikTok and check the feature status in Toki after opening TikTok.
   updates during the session.
 - **Keep configuration backups.** Export settings before reinstalling or
   making substantial changes, and import them from Home when needed.
+
+### Enable multithreaded downloads and translation
+
+In the offline video section of **Downloads and offline**, select **Multithreaded downloads and translation** and confirm after reading the warning. The option starts off on new installs and upgrades from older versions. Importing settings leaves it off. It only affects features already enabled and preserves their individual network permissions.
+
+**Before enabling**, consider peak bandwidth, mobile data, battery drain and heat. Playback may stutter. Service throttling and retries can slow down downloads. Use a stable Wi-Fi connection when possible. You can turn the switch off immediately and let current requests finish.
+
+For supported manual offline downloads, Toki submits up to two groups of videos. TikTok controls the actual transfers. The standard comment engine can handle up to three original pages, four offline translations and two media items at a time. Offline captions and live comment translations each allow up to three concurrent tasks. With acceleration off, Toki processes one item per queue and uses the original video submission path.
 
 ## Features
 

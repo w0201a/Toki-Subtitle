@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">새 화면 항목</string>
+    <string name="discovery_hint">기본 목록에 없는 항목은 TikTok에서 불러온 후 여기에 표시됩니다.</string>
+    <string name="discovery_counts">신규 %1$d개 · 전체 %2$d개 · 숨김 %3$d개</string>
+    <string name="discovery_new">신규</string>
+    <string name="discovery_mark_seen">결과를 확인한 것으로 표시</string>
+    <string name="discovery_profile">프로필</string>
+    <string name="discovery_side">동영상 사이드바</string>
+    <string name="discovery_custom">맞춤 공유 규칙으로도 숨겨진 항목입니다</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Новые элементы интерфейса</string>
+    <string name="discovery_hint">Элементы, которых нет во встроенном списке, появятся здесь, когда TikTok их загрузит.</string>
+    <string name="discovery_counts">Новых %1$d · Всего %2$d · Скрыто %3$d</string>
+    <string name="discovery_new">Новое</string>
+    <string name="discovery_mark_seen">Отметить результаты как просмотренные</string>
+    <string name="discovery_profile">Профиль</string>
+    <string name="discovery_side">Боковая панель видео</string>
+    <string name="discovery_custom">Также скрыто пользовательскими правилами меню «Поделиться»</string>
+</resources>

@@ -34,6 +34,37 @@ internal object OfflineCommentBudget {
         }
         fun acceptsReplies(rows: List<OfflineCommentData.Row>, root: String): Boolean =
             replyCount(rows) < replies && threadCount(rows, root) < perThread
+        /** Build once per immutable selection. Direct children decide continuation,
+         * while all descendants consume the per-thread quota. */
+        fun indexReplies(rows: List<OfflineCommentData.Row>): ReplyIndex {
+            val direct = HashMap<String, Int>()
+            val threads = HashMap<String, Int>()
+            val byId by lazy(LazyThreadSafetyMode.NONE) { rows.associateBy { it.id } }
+            var total = 0
+            for (row in rows) {
+                if (row.parentId.isBlank()) {
+                    if (row.depth > 0) total++
+                    continue
+                }
+                total++
+                direct[row.parentId] = (direct[row.parentId] ?: 0) + 1
+                val root = rootOf(row, byId) ?: continue
+                threads[root] = (threads[root] ?: 0) + 1
+            }
+            return ReplyIndex(total < replies, perThread, direct, threads)
+        }
+
+        class ReplyIndex(
+            private val room: Boolean,
+            private val perThread: Int,
+            private val direct: Map<String, Int>,
+            private val threads: Map<String, Int>
+        ) {
+            fun directCount(id: String) = direct[id] ?: 0
+            fun threadCount(root: String) = threads[root] ?: 0
+            fun acceptsReplies(root: String) = room && threadCount(root) < perThread
+        }
+
         fun select(rows: List<OfflineCommentData.Row>): List<OfflineCommentData.Row> {
             val values = rows.distinctBy { it.id }
             val byId = values.associateBy { it.id }

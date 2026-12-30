@@ -5,6 +5,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class HostCoreScannerTest {
+    @Test fun cancelledLocalPreviewNeverStartsRecoveryOrReportsMissingSymbols() {
+        val cancellation = java.util.concurrent.CancellationException()
+        assertSame(cancellation, assertThrows(cancellation.javaClass) {
+            HostCoreScanner.recover("A\trule\n", { throw cancellation }, { error("unexpected retry") })
+        })
+        assertSame(cancellation, assertThrows(cancellation.javaClass) {
+            HostCoreScanner.recover("A\trule\n", { Properties() }, { throw cancellation })
+        })
+    }
     @Test fun independentPassOnlyRechecksMissingTargetsAndRetainsVerifiedMembers() {
         val rules = "A\tfirst\nB\tsecond\n"
         val result = HostCoreScanner.recover(rules, {

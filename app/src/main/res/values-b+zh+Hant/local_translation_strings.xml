@@ -1,0 +1,6 @@
+<resources>
+    <string name="local_translation_section">翻譯連線控制</string>
+    <string name="local_translation_enable">Toki 翻譯與字幕檔案僅使用本機資料</string>
+    <string name="local_translation_scope">播放翻譯、字幕和手動翻譯只使用本機資料。背景留言快取由下載設定另行授權連線。</string>
+    <string name="local_translation_summary">預設關閉。開啟後，播放翻譯、字幕請求和手動翻譯只使用本機資料，缺少譯文時保留原文並提示。另行開啟下載時快取留言後，背景仍可連線取得留言、回覆、譯文和圖片。此項不控制 TikTok 自身流量或本機影片匯出。</string>
+</resources>

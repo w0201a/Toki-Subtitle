@@ -1,0 +1,14 @@
+<resources>
+    <string name="panorama_title">Merge panorama</string>
+    <string name="panorama_hint">Select two or more sections. Toki downloads them in post order, joins them horizontally at equal height and saves one JPEG. Large photos may be scaled down.</string>
+    <string name="panorama_empty">Open a post with at least two available photos. In the share panel, select Merge panorama next to Save photos.</string>
+    <string name="panorama_done">Panorama saved to Photos.</string>
+    <string name="panorama_failed">Could not save this panorama. Try fewer sections or check the connection and available space.</string>
+    <string name="panorama_changed">The post or its images changed. Reopen the picker.</string>
+    <string name="panorama_progress">Preparing panorama · %1$d of %2$d</string>
+    <string name="panorama_none">Clear selection</string>
+    <string name="panorama_all">Select all</string>
+    <string name="panorama_segment">Section %1$d</string>
+    <string name="panorama_unavailable">Section %1$d · unavailable</string>
+    <string name="panorama_save">Save %1$d sections</string>
+</resources>

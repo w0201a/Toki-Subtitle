@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Neue Bedienelemente</string>
+    <string name="discovery_hint">Elemente außerhalb der integrierten Liste erscheinen hier, sobald TikTok sie lädt.</string>
+    <string name="discovery_counts">Neu %1$d · Gesamt %2$d · Ausgeblendet %3$d</string>
+    <string name="discovery_new">Neu</string>
+    <string name="discovery_mark_seen">Ergebnisse als gesehen markieren</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Video-Seitenleiste</string>
+    <string name="discovery_custom">Auch durch eigene Regeln für das Teilen-Menü ausgeblendet</string>
+</resources>

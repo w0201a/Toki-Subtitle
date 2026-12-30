@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Жаңа интерфейс элементтері</string>
+    <string name="discovery_hint">Кірістірілген тізімге енбеген элементтер TikTok оларды жүктеген соң осында көрінеді.</string>
+    <string name="discovery_counts">Жаңа %1$d · Барлығы %2$d · Жасырын %3$d</string>
+    <string name="discovery_new">Жаңа</string>
+    <string name="discovery_mark_seen">Нәтижелерді қаралды деп белгілеу</string>
+    <string name="discovery_profile">Профиль</string>
+    <string name="discovery_side">Видеоның бүйірлік тақтасы</string>
+    <string name="discovery_custom">Арнайы бөлісу ережелері де бұл элементті жасырады</string>
+</resources>

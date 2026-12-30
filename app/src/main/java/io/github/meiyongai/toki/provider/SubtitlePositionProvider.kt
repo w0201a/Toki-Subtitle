@@ -7,7 +7,7 @@ import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 
-/** 鉴权本地回写：兼容字幕位置与版本化功能设置补丁，不提供配置读取或任意键写入。 */
+/** 按调用 UID 校验读写。仅返回功能白名单、版本和调用方自己的适配请求。 */
 class SubtitlePositionProvider : ContentProvider() {
     override fun onCreate() = true
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -16,6 +16,12 @@ class SubtitlePositionProvider : ContentProvider() {
         val allowed = ManualHostAdaptation.packages.filter {
             try { ctx.packageManager.getApplicationInfo(it, 0).uid == uid }
             catch (_: android.content.pm.PackageManager.NameNotFoundException) { false }
+        }
+        if (method == LocalHostPreferences.METHOD) {
+            check(arg != null && arg in allowed && extras == null) { "Unsupported local settings caller" }
+            val identity = Binder.clearCallingIdentity()
+            return try { ConfigClient.localHostSnapshot(ctx, arg) }
+            finally { Binder.restoreCallingIdentity(identity) }
         }
         check(allowed.isNotEmpty() && method in setOf("position", HostSettingsWire.METHOD)) { "Unsupported subtitle caller" }
         val input = checkNotNull(extras)

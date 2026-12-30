@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 
 /** Real container writers. GIF is indexed/quantized; WebP frame payloads come from actual Bitmap compression. */
 internal object AnimatedStickerContainers {
-    private class Sink {
+    internal class Sink {
         private val output = ByteArrayOutputStream()
         fun byte(value: Int) { check(output.size() < CommentStickerMedia.MAX_BYTES); output.write(value and 255) }
         fun short(value: Int) { require(value in 0..65535); byte(value); byte(value ushr 8) }
@@ -115,6 +115,8 @@ internal object AnimatedStickerContainers {
             require(bytes.size in 20..CommentStickerMedia.MAX_BYTES && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
                 String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" && number(bytes, 4) == bytes.size.toLong() - 8)
             var offset = 12; var bitstreams = 0; var alphaChunk = false; var lossless = false
+            var extended = false
+            var profile = false
             val chunks = mutableListOf<Pair<Int, Int>>()
             while (offset < bytes.size) {
                 require(offset <= bytes.size - 8)
@@ -132,7 +134,15 @@ internal object AnimatedStickerContainers {
                         }
                         chunks += offset to count.toInt()
                     }
-                    "VP8X" -> require(size == 10L && bytes[offset + 8].toInt() and 2 == 0)
+                    "VP8X" -> {
+                        require(offset == 12 && size == 10L && bytes[offset + 8].toInt() and 2 == 0)
+                        extended = true
+                    }
+                    // Android 对自建的 sRGB 画布也可能写入 ICC 配置。它属于文件头，不能放进 ANMF。
+                    "ICCP" -> {
+                        require(extended && !profile && chunks.isEmpty() && size in 128L..1_048_576L)
+                        profile = true
+                    }
                     else -> error("Unexpected payload in encoded static WebP")
                 }
                 offset += count.toInt()

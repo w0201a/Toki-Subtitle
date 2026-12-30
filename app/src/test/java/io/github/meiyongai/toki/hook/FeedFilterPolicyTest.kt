@@ -170,6 +170,32 @@ class FeedFilterPolicyTest {
         assertNull(FeedFilterPolicy().reason(FeedEntry(), FeedScope.FOR_YOU))
     }
 
+    @Test fun videoLengthCannotSilentlyEnableLiveFiltering() {
+        val rules = FeedFilterPolicy(duration = FeedRange(30_000, 60_000))
+        for (duration in listOf(0L, 1L, 70_000L)) {
+            val live = FeedEntry(live = true, durationMs = duration)
+            assertNull(rules.reason(live, FeedScope.FOR_YOU))
+            assertEquals("直播", rules.copy(removeLive = true).reason(live, FeedScope.FOR_YOU))
+            assertTrue(rules.reject(live.copy(live = false), FeedScope.FOR_YOU))
+        }
+    }
+
+    @Test fun postMetricsDoNotHideUnselectedRecommendationCards() {
+        val cards = listOf(FeedEntry(awemeType = 4004), FeedEntry(cardType = 49),
+            FeedEntry(awemeType = 105, cardType = 38), FeedEntry(awemeType = 601))
+        val filters = listOf(FeedFilterPolicy(views = FeedRange(min = 10)),
+            FeedFilterPolicy(likes = FeedRange(min = 5)), FeedFilterPolicy(duration = FeedRange(max = 60_000)))
+        for (rules in filters) {
+            assertTrue(rules.reject(FeedEntry(), FeedScope.FOR_YOU))
+            assertEquals(cards, rules.filter(cards, FeedScope.FOR_YOU) { it })
+            assertEquals(cards.take(2), rules.copy(removeTopicRecommendations = true)
+                .filter(cards, FeedScope.FOR_YOU) { it })
+            assertEquals(cards.drop(2), rules.copy(removeCreatorRecommendations = true)
+                .filter(cards, FeedScope.FOR_YOU) { it })
+            assertEquals("广告", rules.copy(removeAds = true).reason(cards.first().copy(ad = true), FeedScope.FOR_YOU))
+        }
+    }
+
     /** 验证配置变更使用新策略可筛除已读取的目标。@return Unit。Callers: JUnit。 */
     @Test fun changedPolicyRescreensSource() {
         val source = listOf(FeedEntry(durationMs = 45000), FeedEntry(durationMs = 60001))

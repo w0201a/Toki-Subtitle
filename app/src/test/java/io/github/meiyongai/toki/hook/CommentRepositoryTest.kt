@@ -449,4 +449,127 @@ class CommentRepositoryTest {
         }
     }
 
+
+    @Test fun finalPageCreatesBothKindsOfWorkAfterThoseWorkersWentIdle() {
+        repository().use { repo ->
+            register(repo,"last",OfflineCommentBudget.Quotas(1,0,0))
+            val asset=OfflineCommentData.Media("c".repeat(64),OfflineCommentData.MediaKind.IMAGE,listOf("https://example.invalid/local"))
+            val source=repo.claim(account,CommentRepository.Lane.SOURCE,0,true)!!
+            assertEquals(0,repo.progressCounts(account)["mediaReady"])
+            assertEquals(1,repo.progressCounts(account)["running"])
+            val downstream=listOf(CommentRepository.Lane.MEDIA,CommentRepository.Lane.TRANSLATION)
+            for(lane in downstream) assertNull(repo.nextDelay(account,lane,0,true))
+            assertTrue(repo.commitPage(source,page("last",listOf(row("one").copy(media=listOf(asset))))))
+            assertNull(repo.nextDelay(account,CommentRepository.Lane.SOURCE,0,true))
+            for(lane in downstream) {
+                assertNull(repo.nextDelay(account,lane,0,false))
+                assertEquals(250L,repo.nextDelay(account,lane,0,true))
+            }
+            val job=repo.claim(account,CommentRepository.Lane.TRANSLATION,0,true)!!
+            repo.fail(job,java.io.IOException("offline"),1)
+            assertEquals(1,repo.progressCounts(account)["retrying"])
+            val media=repo.claim(account,CommentRepository.Lane.MEDIA,1,true)!!
+            assertEquals(0,repo.progressCounts(account)["retrying"])
+            assertEquals(1,repo.progressCounts(account)["running"])
+            repo.submitCommand(account,"last",CommentRepository.Command.Pause)
+            assertEquals(1,repo.progressCounts(account)["paused"])
+            assertFalse(repo.leaseAlive(media))
+            for(lane in downstream) assertNull(repo.nextDelay(account,lane,2,true))
+        }
+    }
+
+    @Test fun reopeningMissingImageRepairsOnlyThatTaskAndKeepsTheTranslation() {
+        val path=file()
+        val quotas=OfflineCommentBudget.Quotas(1,0,0)
+        val asset=OfflineCommentData.Media("d".repeat(64),OfflineCommentData.MediaKind.IMAGE,listOf("https://example.invalid/local"))
+        val video="repair-"+UUID.randomUUID()
+        val bytes=java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(2,2,android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)
+        }.toByteArray()
+        CommentRepository(app,path).use { repo ->
+            register(repo,video,quotas)
+            val source=repo.claim(account,CommentRepository.Lane.SOURCE,0,true)!!
+            assertTrue(repo.commitPage(source,page(video,listOf(row("one",translation="译文").copy(media=listOf(asset))))))
+            val job=repo.claim(account,CommentRepository.Lane.MEDIA,0,true)!!
+            OfflineCommentMediaStore.store(app,account,video,asset,bytes,{repo.active(job)},{})
+            assertTrue(repo.commitMedia(job))
+            assertEquals(1,repo.progressCounts(account)["ready"])
+        }
+        val original=OfflineCommentMediaStore.file(app,account,video,asset)!!
+        assertTrue(original.delete())
+        CommentRepository(app,path).use { repo ->
+            repo.register(account,video,"",quotas,"zh-hans",verifyMedia=true)
+            assertEquals(0,repo.progressCounts(account)["ready"])
+            assertEquals(1,repo.progressCounts(account)["queued"])
+            assertEquals("译文",repo.readVideo(account,video)!!.snapshot.rows.single().translation)
+            for(lane in CommentRepository.Lane.entries) assertNull(repo.claim(account,lane,1,false))
+            repo.submitCommand(account,video,CommentRepository.Command.Retry)
+            assertNull(repo.claim(account,CommentRepository.Lane.SOURCE,2,false))
+            assertNull(repo.claim(account,CommentRepository.Lane.TRANSLATION,2,false))
+            val job=repo.claim(account,CommentRepository.Lane.MEDIA,2,false)!!
+            assertNull(repo.claim(account,CommentRepository.Lane.MEDIA,2,false))
+            OfflineCommentMediaStore.store(app,account,video,asset,bytes,{repo.active(job)},{})
+            assertTrue(repo.commitMedia(job))
+            assertEquals("ready",repo.readVideo(account,video)!!.phase)
+            File(original.parentFile,asset.id+".json").writeText("{}")
+            repo.submitCommand(account,video,CommentRepository.Command.Prepare)
+            assertEquals(0,repo.readVideo(account,video)!!.mediaReady)
+            assertNotNull(repo.claim(account,CommentRepository.Lane.MEDIA,3,false))
+        }
+    }
+
+    @Test fun echoedRootInReplyPageNeverBecomesItsOwnReply() {
+        repository().use { repo ->
+            register(repo,"echo",OfflineCommentBudget.Quotas(1,1,1))
+            val root=row("root",translation="根",replies=1)
+            val first=repo.claim(account,CommentRepository.Lane.SOURCE,0,true)!!
+            assertTrue(repo.commitPage(first,page("echo",listOf(root))))
+            val second=repo.claim(account,CommentRepository.Lane.SOURCE,1,true)!!
+            assertEquals("root",second.item)
+            assertTrue(repo.commitPage(second,page("echo",listOf(root,row("child",translation="子")))))
+            val state=repo.readVideo(account,"echo")!!
+            assertEquals(1,state.storedRoots)
+            assertEquals(1,state.storedReplies)
+            assertEquals("ready",state.phase)
+            assertEquals(listOf("","root"),state.snapshot.rows.map{it.parentId})
+        }
+    }
+
+    @Test fun distinctMediaCompletionKeepsTextAndSourceLeasesAndCountsSharedAssetsOnce() {
+        val video = "media-" + UUID.randomUUID()
+        fun asset(n: Char) = OfflineCommentData.Media(n.toString().repeat(64),
+            OfflineCommentData.MediaKind.IMAGE, listOf("https://example.invalid/test"))
+        val a = asset('a')
+        val b = asset('b')
+        val bytes = java.io.ByteArrayOutputStream().also {
+            android.graphics.Bitmap.createBitmap(2, 2, android.graphics.Bitmap.Config.ARGB_8888)
+                .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
+        repository().use { repo ->
+            register(repo, video, OfflineCommentBudget.Quotas(3, 0, 0))
+            val source = repo.claim(account, CommentRepository.Lane.SOURCE, 0, true)!!
+            assertTrue(repo.commitPage(source, page(video, listOf(
+                row("one").copy(media = listOf(a, b)), row("two").copy(media = listOf(a))
+            ), true, 2L)))
+            val next = repo.claim(account, CommentRepository.Lane.SOURCE, 1, true)!!
+            val text = repo.claim(account, CommentRepository.Lane.TRANSLATION, 1, true)!!
+            repeat(2) { index ->
+                val job = repo.claim(account, CommentRepository.Lane.MEDIA, 1, true)!!
+                assertFalse(repo.commitMedia(job))
+                OfflineCommentMediaStore.store(app, account, video, job.asset!!, bytes, { repo.active(job) }, {})
+                assertTrue(repo.commitMedia(job))
+                assertFalse(repo.commitMedia(job))
+                assertTrue(repo.active(text))
+                assertTrue(repo.active(next))
+                val state = repo.readVideo(account, video)!!
+                assertEquals(2, state.mediaTotal)
+                assertEquals(index + 1, state.mediaReady)
+            }
+            assertNull(repo.claim(account, CommentRepository.Lane.MEDIA, 2, true))
+            assertTrue(repo.commitTranslation(text, "完成"))
+            assertTrue(repo.commitPage(next, page(video, listOf(row("three")))))
+            assertEquals(1, repo.progressCounts(account)["mediaReady"])
+        }
+    }
 }

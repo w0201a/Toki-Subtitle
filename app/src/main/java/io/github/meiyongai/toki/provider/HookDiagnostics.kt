@@ -11,9 +11,36 @@ import kotlin.coroutines.resume
 
 /** 仅由管理端主动查询的诊断协议；不启动宿主，也不要求宿主唤起管理端服务。 */
 internal object HookDiagnostics {
+    private const val DISCOVERY_ONLY = "discoveryOnly"
+    private const val RUNTIME_ONLY = "runtimeOnly"
+    private const val CLEANUP_SETTINGS = "cleanupSettings"
     const val ACTION = "io.github.meiyongai.toki.subtitle.REQUEST_DIAGNOSTICS"
     const val PERMISSION = "io.github.meiyongai.toki.subtitle.permission.READ_DIAGNOSTICS"
     val hosts = setOf("com.zhiliaoapp.musically", "com.ss.android.ugc.trill")
+
+    // Deliberately no manifest receiver or provider. Query an already running process only.
+    private fun requestedCleanup(context: Context, intent: Intent): Boolean =
+        intent.action == ACTION && intent.`package` == context.packageName &&
+            intent.flags and Intent.FLAG_RECEIVER_REGISTERED_ONLY != 0 &&
+            intent.getBooleanExtra(RUNTIME_ONLY, false) &&
+            intent.getBooleanExtra(CLEANUP_SETTINGS, false) &&
+            !intent.getBooleanExtra(DISCOVERY_ONLY, false)
+
+    fun registerCleanupSettings(context: Context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (!isOrderedBroadcast || !requestedCleanup(context, intent)) return
+                val values = ConfigClient.requestedSnapshotOrNull() ?: return
+                setResultExtras(Bundle().apply {
+                    putBundle(context.packageName, Bundle().apply {
+                        putBundle("cleanupStandalone", CleanupSettings.switches(values))
+                    })
+                })
+            }
+        }
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION), PERMISSION, null,
+            ContextCompat.RECEIVER_EXPORTED)
+    }
 
     /**
      * 在宿主主进程注册受 Toki 签名权限保护的动态接收器。
@@ -22,7 +49,7 @@ internal object HookDiagnostics {
      * @return 已注册接收器，由进程持有至退出。
      * Callers: HookRuntime.attach、HookDiagnosticsTest。
      */
-    fun register(context: Context, snapshot: () -> Bundle): BroadcastReceiver {
+    fun register(context: Context, runtime: (() -> Bundle)? = null, discovery: (() -> Bundle)? = null, snapshot: () -> Bundle): BroadcastReceiver {
         val receiver = object : BroadcastReceiver() {
             /**
              * 回答管理端发起的有序查询，不进行配置读写或后台发布。
@@ -33,7 +60,14 @@ internal object HookDiagnostics {
              */
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != ACTION || !isOrderedBroadcast) return
-                setResultExtras(Bundle().apply { putBundle(context.packageName, snapshot()) })
+                val report = when {
+                    intent.getBooleanExtra(DISCOVERY_ONLY, false) -> discovery?.invoke() ?: Bundle()
+                    runtime != null && intent.getBooleanExtra(RUNTIME_ONLY, false) -> runtime().apply {
+                        if (requestedCleanup(context, intent)) CleanupSettings.appendHost(this)
+                    }
+                    else -> snapshot()
+                }
+                setResultExtras(Bundle().apply { putBundle(context.packageName, report) })
             }
         }
         ContextCompat.registerReceiver(context, receiver, IntentFilter(ACTION), PERMISSION, null,
@@ -60,7 +94,9 @@ internal object HookDiagnostics {
      * @return 当前进程报告；未运行时为空。
      * Callers: request。
      */
-    private suspend fun requestHost(context: Context, host: String): Bundle = suspendCancellableCoroutine { continuation ->
+    internal suspend fun requestHost(context: Context, host: String, runtimeOnly: Boolean = false,
+        discoveryOnly: Boolean = false): Bundle = suspendCancellableCoroutine { continuation ->
+        require(host in hosts)
         val resultReceiver = object : BroadcastReceiver() {
             /** 接收本次查询结果。@param context Toki 上下文。@param intent 查询 Intent。@return Unit。Callers: Android。 */
             override fun onReceive(context: Context, intent: Intent) {
@@ -68,7 +104,10 @@ internal object HookDiagnostics {
                 if (continuation.isActive) continuation.resume(result)
             }
         }
-        context.sendOrderedBroadcast(Intent(ACTION).setPackage(host).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY),
+        val intent = Intent(ACTION).setPackage(host).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+        if (runtimeOnly || discoveryOnly) intent.putExtra(RUNTIME_ONLY, true)
+        if (discoveryOnly) intent.putExtra(DISCOVERY_ONLY, true)
+        context.sendOrderedBroadcast(intent,
             null, resultReceiver, null, 0, null, null)
     }
 }

@@ -2,8 +2,8 @@ package io.github.meiyongai.toki.subtitle.hook
 
 import android.view.View
 import io.github.libxposed.api.XposedModule
+import io.github.meiyongai.toki.subtitle.model.SubtitleRenderPolicy
 import io.github.meiyongai.toki.subtitle.provider.ConfigClient
-import java.lang.ref.WeakReference
 import java.util.WeakHashMap
 
 /** 使用宿主字幕状态与内容；自定义显示层不再受原字幕容器约束。 */
@@ -11,7 +11,6 @@ internal object SubtitleFeature {
     private fun translating() = ConfigClient.getBoolean("video_translate_enabled")
 
     fun install(module: XposedModule, loader: ClassLoader, owner: String) {
-        if (!CommentCoreRollout.enabled()) { LegacySubtitleFeature.install(module, loader, owner); return }
         HookRuntime.install("SubtitleLanguage") { installLanguage(module, loader, "SubtitleLanguage") }
         HookRuntime.install("SubtitleExcludedLanguages") { installExcludedLanguages(module, loader, "SubtitleExcludedLanguages") }
         HookRuntime.install("SubtitleMenu") { SubtitleMenu.install(module, loader, "SubtitleMenu") }
@@ -58,80 +57,117 @@ internal object SubtitleFeature {
             null
         }
         val presenter = SubtitleSessionPresenter(translator)
-        HookRuntime.onDispose(owner) { presenter.close() }
+        translator?.timelineUpdated = presenter::timelineUpdated
+        HookRuntime.onDispose(owner) { translator?.timelineUpdated = null; presenter.close() }
         val renderer = loader.adaptiveClass("X.0B1g")
-        if (translator != null) {
-            val prefetchOwner = "SubtitleFeedPrefetch"
-            HookRuntime.dependent(owner, prefetchOwner)
-            HookRuntime.install(prefetchOwner) {
-                val upcoming = FeedCaptionLookAhead(loader)
-                HookRuntime.onDispose(prefetchOwner) { translator.upcomingTracks = { _, _ -> emptyList() } }
-                upcoming.install(module, prefetchOwner)
-                translator.upcomingTracks = upcoming::next
-                val holder = loader.loadClass("com.ss.android.ugc.aweme.feed.adapter.VideoViewCell")
-                val getAweme = holder.getMethod("getAweme")
-                val selection = CaptionPlaybackSelection()
-                var nextTimelineRefresh = 0L
-                val getVideoView = holder.getMethod("getVideoView")
-                HookRuntime.onDispose(prefetchOwner) {
-                    selection.clear(); presenter.close()
+        // Playback ownership must survive a missing translation service or a changed feed model.
+        val prefetchOwner = "SubtitleFeedPrefetch"
+        HookRuntime.dependent(owner, prefetchOwner)
+        HookRuntime.install(prefetchOwner) {
+            val holder = loader.loadClass("com.ss.android.ugc.aweme.feed.adapter.VideoViewCell")
+            val getAweme = holder.getMethod("getAweme")
+            val getVideoView = holder.getMethod("getVideoView")
+            val cellRoot = runCatching { holder.getMethod("getRootView") }.getOrNull()
+            fun pageAnchor(instance: Any?, player: View?): View? {
+                // The card owns the session. The media view only supplies the drawing bounds.
+                val cell = runCatching { cellRoot?.invoke(instance) as? View }.getOrNull()
+                return if (SubtitleVideoPage.isCell(cell)) cell else player
+            }
+            fun playerView(instance: Any?): View? = runCatching { getVideoView.invoke(instance) as? View }.getOrNull()
+            val selection = CaptionPlaybackSelection()
+            val captionsAllowed = runCatching {
+                loader.adaptiveClass("X.08ZA").adaptiveDeclaredMethod("LJJ",
+                    loader.adaptiveClass("com.ss.android.ugc.aweme.feed.model.Aweme"))
+            }.getOrNull()
+            var nextTimelineRefresh = 0L
+            val trackReader = runCatching { CaptionTrackReader(loader) }.getOrNull()
+            if (translator != null && trackReader != null && captionsAllowed != null) {
+                HookRuntime.dependent(prefetchOwner, OfflineCaptionDownloads.FEATURE)
+                HookRuntime.install(OfflineCaptionDownloads.FEATURE) {
+                    OfflineCaptionDownloads.install(module, loader, trackReader, captionsAllowed)
                 }
-                module.trackHook(prefetchOwner, android.app.Activity::class.java.getDeclaredMethod("onPause")).intercept { chain ->
-                    selection.clear()
-                    translator.cancel()
-                    presenter.close()
+            }
+            if (translator != null && trackReader != null) runCatching {
+                FeedCaptionLookAhead(loader, trackReader).also { feed ->
+                    feed.install(module, prefetchOwner)
+                    translator.upcomingTracks = feed::next
+                }
+            }.getOrElse {
+                HookRuntime.event(prefetchOwner, "feed unavailable; playback selection retained")
+                null
+            }
+            HookRuntime.onDispose(prefetchOwner) {
+                translator?.upcomingTracks = { _, _ -> emptyList() }
+                selection.clear()
+                presenter.close()
+            }
+            module.trackHook(prefetchOwner, android.app.Activity::class.java.getDeclaredMethod("onPause")).intercept { chain ->
+                selection.clear()
+                translator?.cancel()
+                presenter.close()
+                chain.proceed()
+            }
+            for (name in listOf("unBind", "onDestroyView")) {
+                val release = holder.declaredMethods.firstOrNull { it.name == name && it.parameterCount == 0 } ?: continue
+                module.trackHook(prefetchOwner, release).intercept { chain ->
+                    if (selection.owns(chain.thisObject, selection.video)) {
+                        selection.clear()
+                        presenter.close()
+                    }
                     chain.proceed()
                 }
-                val progress = holder.getMethod("onPlayProgressChange", String::class.java,
-                    Long::class.javaPrimitiveType, Long::class.javaPrimitiveType)
-                module.trackHook(prefetchOwner, progress).intercept { chain ->
-                    val id = chain.args[0] as? String
-                    if (!id.isNullOrBlank() && selection.owns(chain.thisObject, id) &&
-                        translator.playbackProgress(id, chain.args[1] as Long)) nextTimelineRefresh = 0L
+            }
+            val progress = holder.getMethod("onPlayProgressChange", String::class.java,
+                Long::class.javaPrimitiveType, Long::class.javaPrimitiveType)
+            module.trackHook(prefetchOwner, progress).intercept { chain ->
+                val id = chain.args[0] as? String
+                if (!id.isNullOrBlank() && selection.owns(chain.thisObject, id) &&
+                    translator?.playbackProgress(id, chain.args[1] as Long) == true) nextTimelineRefresh = 0L
+                val result = chain.proceed()
+                if (!id.isNullOrBlank() && selection.owns(chain.thisObject, id)) {
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (now >= nextTimelineRefresh) {
+                        nextTimelineRefresh = now + 1000
+                        translator?.readAhead(id, "") { selection.current(id) }
+                    }
+                    val player = playerView(chain.thisObject)
+                    val view = pageAnchor(chain.thisObject, player)
+                    val position = chain.args[1] as Long
+                    if (CaptionDebugOverlay.enabled && translator != null) {
+                        val cue = if (translator.canPrefetch(id)) translator.cueAt(id, position) else null
+                        CaptionDebugOverlay.update(view, id, "timeline",
+                            if (cue == null) "HIDDEN" else "EXPANDED", cue?.length ?: 0, translator)
+                    }
+                    presenter.progress(view, id, position, player)
+                }
+                result
+            }
+            fun selectedPlayback(instance: Any) {
+                val model = getAweme.invoke(instance) ?: return
+                val id = runCatching { trackReader?.selected(model) }.getOrNull()?.takeIf(String::isNotBlank)
+                    ?: runCatching { model.javaClass.getMethod("getAid").invoke(model) as? String }
+                        .getOrNull()?.takeIf(String::isNotBlank) ?: return
+                if (id != selection.video) {
+                    nextTimelineRefresh = 0L
+                    CaptionDebugOverlay.clear()
+                }
+                runCatching { captionsAllowed?.invoke(null, model) as? Boolean }.getOrNull()?.let {
+                    NativeSubtitleTranslator.noteCaptionsEnabled(id, it)
+                }
+                translator?.selectVideo(id, instance)
+                selection.select(instance, id)
+                val player = playerView(instance)
+                presenter.select(pageAnchor(instance, player), id, player)
+                translator?.readAhead(id, "") { selection.current(id) }
+            }
+            for (method in listOf(holder.getMethod("onPageSelected", Int::class.javaPrimitiveType),
+                holder.getMethod("onResumePlay", String::class.java))) {
+                module.trackHook(prefetchOwner, method).intercept { chain ->
+                    val instance = checkNotNull(chain.thisObject)
+                    selectedPlayback(instance)
                     val result = chain.proceed()
-                    if (!id.isNullOrBlank() && selection.owns(chain.thisObject, id)) {
-                        val now = android.os.SystemClock.uptimeMillis()
-                        if (now >= nextTimelineRefresh) {
-                            nextTimelineRefresh = now + 1000
-                            translator.readAhead(id, "") {
-                                selection.current(id) && translating()
-                            }
-                        }
-                        val cue = if (translating() && translator.canPrefetch(id))
-                            translator.cueAt(id, chain.args[1] as Long) else null
-                        if (CaptionDebugOverlay.enabled) {
-                            val debugView = getVideoView.invoke(chain.thisObject) as? View
-                            CaptionDebugOverlay.update(debugView, id, "timeline",
-                                if (cue == null) "HIDDEN" else "EXPANDED", cue?.length ?: 0, translator)
-                        }
-                        presenter.progress(getVideoView.invoke(chain.thisObject) as? View, id, chain.args[1] as Long)
-                    }
+                    selectedPlayback(instance)
                     result
-                }
-                fun selectedPlayback(instance: Any) {
-                    getAweme.invoke(instance)?.let(upcoming::selected)?.let { id ->
-                        if (id != selection.video) {
-                            presenter.close(); nextTimelineRefresh = 0L
-                            CaptionDebugOverlay.clear()
-                        }
-                        translator.selectVideo(id, instance)
-                        selection.select(instance, id)
-                        presenter.select(getVideoView.invoke(instance) as? View, id)
-                        translator.readAhead(id, "") {
-                            selection.current(id) && translating()
-                        }
-                    }
-                }
-                for (method in listOf(holder.getMethod("onPageSelected", Int::class.javaPrimitiveType),
-                    holder.getMethod("onResumePlay", String::class.java))) {
-                    module.trackHook(prefetchOwner, method).intercept { chain ->
-                        val instance = checkNotNull(chain.thisObject)
-                        // Establish the playback pass before native selection can emit its first caption frame.
-                        selectedPlayback(instance)
-                        val result = chain.proceed()
-                        selectedPlayback(instance)
-                        result
-                    }
                 }
             }
         }
@@ -157,26 +193,12 @@ internal object SubtitleFeature {
         }
         val verifiedRenderers = WeakHashMap<Any, Boolean>()
         val frameVideos = WeakHashMap<Any, String>()
-        val gestures = WeakHashMap<android.app.Activity, SubtitleGesture>()
         HookRuntime.onDispose(owner) {
-            gestures.values.forEach { it.close() }
-            gestures.clear()
             verifiedRenderers.clear()
             frameVideos.clear()
         }
         HookRuntime.dependent(owner, "SubtitleRendererBinding")
         HookRuntime.dependent(owner, "SubtitleCleanFrames")
-        val activity = loader.adaptiveClass("com.ss.android.ugc.aweme.splash.SplashActivity")
-        module.trackHook(owner, android.app.Activity::class.java.adaptiveDeclaredMethod("onPause")).intercept { chain ->
-            gestures.remove(chain.thisObject)?.close()
-            chain.proceed()
-        }
-        module.trackHook(owner, activity.adaptiveMethod("dispatchTouchEvent", android.view.MotionEvent::class.java)).intercept { chain ->
-            val screen = chain.thisObject as android.app.Activity
-            val event = chain.args[0] as android.view.MotionEvent
-            val gesture = gestures.getOrPut(screen) { SubtitleGesture(screen) }
-            if (gesture.touch(event) { x, y -> presenter.hit(screen, x, y) }) true else chain.proceed()
-        }
         var unknownRootReported = false
         // 原生清屏期间 bs 会因 onBlockUIUpdate 提前返回，渲染器收不到新帧。
         // 直接旁听 VM 已送达的字幕帧，不解除宿主的全局阻塞或改写播放器生命周期。
@@ -222,7 +244,10 @@ internal object SubtitleFeature {
                     if (verifiedRenderers.containsKey(nativeRenderer)) {
                         // The renderer hook already delivered the actual selected-track frame. VM text must not overwrite it.
                         if(root===previousRoot&&presenter.nativeRevision(root)!=previousRevision)return@intercept result
-                        val freshFrame = checkNotNull(chain.args[0])
+                        val freshFrame = chain.args[0] ?: run {
+                            presenter.native(root, frameVideo, "HIDDEN", "")
+                            return@intercept result
+                        }
                         presenter.native(root, frameVideo,
                             (frameState.get(freshFrame) as? Enum<*>)?.name ?: "UNKNOWN",
                             frameText.get(freshFrame) as? String ?: "")
@@ -253,7 +278,7 @@ internal object SubtitleFeature {
             "Neither a verified renderer method nor a verified frame observer is available"
         }
         var cacheClearRevision = ConfigClient.getString("subtitle_cache_clear_revision", "0")
-        var cacheRenderMode = ConfigClient.getString("subtitle_render_mode", "native")
+        var previousTranslation = translating()
         var localOnly = ConfigClient.getBoolean(TranslationNetworkPolicy.KEY)
         HookRuntime.subscribe(owner) { snapshot ->
             if (snapshot == null) {
@@ -268,17 +293,18 @@ internal object SubtitleFeature {
             }
             CaptionDebugOverlay.enabled = snapshot.boolean("subtitle_debug_overlay_enabled")
             if (!CaptionDebugOverlay.enabled) CaptionDebugOverlay.clear()
-            val renderMode = snapshot.string("subtitle_render_mode", "native")
-            if (renderMode != cacheRenderMode) {
-                cacheRenderMode = renderMode
-                translator?.clearCache()
-            }
+            val renderMode = SubtitleRenderPolicy.styled(snapshot)
             val requestedClear = snapshot.string("subtitle_cache_clear_revision", "0")
             if (requestedClear != cacheClearRevision) {
                 cacheClearRevision = requestedClear
                 translator?.clearCache()
             }
-            if (!snapshot.boolean("video_translate_enabled")) translator?.cancel()
+            val translation = snapshot.boolean("video_translate_enabled")
+            if (!translation && (previousTranslation || !renderMode && !snapshot.boolean(OfflineVideoHook.KEY))) {
+                translator?.cancel()
+            }
+            previousTranslation = translation
+            presenter.refresh()
         }
         HookRuntime.onDispose(owner) { CaptionDebugOverlay.hide() }
         HookRuntime.detail(owner, "字幕扩展：原生轨优先 / 原生文字翻译${if (translator == null) "不可用" else "已就绪"} / ${if (display == null) "字幕帧独立驱动" else "渲染与字幕帧"} / 独立绘制层")

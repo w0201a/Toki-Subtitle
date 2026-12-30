@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_history_hint">每組最多保留 32 個控制項識別碼，包括只出現過一次的入口。不記錄訊息或搜尋字詞。關閉偵測後，各端收到設定時會清除偵測記錄。標記已讀和關閉偵測都會保留你的隱藏選擇。</string>
+    <string name="discovery_history_cached">未收到 TikTok 的回覆，目前顯示上次儲存的結果。</string>
+    <string name="discovery_restore">還原</string>
+    <string name="discovery_hide">隱藏</string>
+    <string name="discovery_unavailable">這個識別碼可能對應共用控制項或整個區域，暫時無法單獨隱藏。</string>
+    <string name="discovery_selection">已隱藏且未列在目前結果中的入口</string>
+    <string name="discovery_manual_share">分享面板的自訂規則已隱藏此項。如需顯示，請在分享面板中修改該規則。</string>
+    <string name="discovery_remove_rule">移除此規則</string>
+    <string name="discovery_action_hint">逐項隱藏或還原，必要時重新進入對應頁面。有名稱的頁面元件和「頁面內部淨化」共用同一個開關。</string>
+</resources>

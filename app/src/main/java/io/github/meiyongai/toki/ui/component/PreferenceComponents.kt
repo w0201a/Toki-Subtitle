@@ -6,6 +6,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -26,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -34,6 +35,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -120,7 +128,7 @@ class GroupCornerShape(
  *     index (int): 当前条目在分组内的索引（从 0 开始）。
  *     count (int): 当前分组所包含的条目总数。
  *     cornerRadius (Dp): 大圆角半径，默认 20.dp。
- *     middleRadius (Dp): 列表中间接缝微圆角半径，默认 4.dp。
+ *     middleRadius (Dp): 列表中间接缝圆角半径，默认 0.dp。
  *
  * Returns:
  *     GroupCornerShape: 对应位置的圆角几何形状。
@@ -132,7 +140,7 @@ class GroupCornerShape(
 fun getGroupedShape(
     index: Int,
     count: Int,
-    cornerRadius: Dp = 20.dp,
+    cornerRadius: Dp = 7.dp,
     middleRadius: Dp = 0.dp
 ): GroupCornerShape {
     if (count <= 1) {
@@ -160,13 +168,23 @@ fun getGroupedShape(
     }
 }
 
+// The spring can overshoot a square seam on release. Clamp only the rendered frame,
+// preserving the spring's velocity when the user presses again mid-animation.
+internal fun preferenceFrameShape(topStart: Dp, topEnd: Dp, bottomStart: Dp, bottomEnd: Dp) =
+    RoundedCornerShape(
+        topStart = topStart.coerceAtLeast(0.dp),
+        topEnd = topEnd.coerceAtLeast(0.dp),
+        bottomStart = bottomStart.coerceAtLeast(0.dp),
+        bottomEnd = bottomEnd.coerceAtLeast(0.dp)
+    )
+
 /**
  * 具有受约束涟漪动画与长按/按压弹性形变反馈的通用交互容器。
  *
  * 实现了 Material 3 与 Re.X 交互反馈：
  * 1. 严格将按压水波纹涟漪（Ripple）限定在当前自适应动态圆角轮廓内部，杜绝矩形直角溢出；
  * 2. 监听用户按压（Press）手势，驱动四角平滑过渡到 20.dp 全圆角胶囊形态的 Spring 弹性形变动画；
- * 3. 伴随 0.985f 的轻微下沉压感缩放；
+ * 3. 伴随 0.996f 的轻微下沉压感缩放；
  * 4. 支持长按并触发系统级触觉震动反馈（HapticFeedback）。
  *
  * Args:
@@ -202,12 +220,12 @@ fun MorphingPreferenceContainer(
     val hapticFeedback = LocalHapticFeedback.current
 
     val springSpec = spring<Dp>(
-        dampingRatio = Spring.DampingRatioMediumBouncy,
+        dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = Spring.StiffnessMediumLow
     )
 
-    val targetMorphRadius = 20.dp
-    val baseCorners = (shape as? GroupCornerShape) ?: GroupCornerShape(20.dp, 20.dp, 20.dp, 20.dp)
+    val targetMorphRadius = 5.dp
+    val baseCorners = (shape as? GroupCornerShape) ?: GroupCornerShape(7.dp, 7.dp, 7.dp, 7.dp)
 
     val animatedTopStart by animateDpAsState(
         targetValue = if (isPressed) targetMorphRadius else baseCorners.topStart,
@@ -231,9 +249,9 @@ fun MorphingPreferenceContainer(
     )
 
     val animatedScale by animateFloatAsState(
-        targetValue = if (isPressed) 0.985f else 1.0f,
+        targetValue = if (isPressed) 0.996f else 1.0f,
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "ScaleMorph"
@@ -246,13 +264,13 @@ fun MorphingPreferenceContainer(
             containerColor
         },
         animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
+            dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
         label = "ColorMorph"
     )
 
-    val currentShape = RoundedCornerShape(
+    val currentShape = preferenceFrameShape(
         topStart = animatedTopStart,
         topEnd = animatedTopEnd,
         bottomEnd = animatedBottomEnd,
@@ -265,10 +283,10 @@ fun MorphingPreferenceContainer(
             indication = ripple(color = MaterialTheme.colorScheme.primary),
             enabled = enabled,
             onClick = { onClick?.invoke() },
-            onLongClick = {
+            onLongClick = onLongClick?.let { action -> {
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                onLongClick?.invoke()
-            }
+                action()
+            } }
         )
     } else {
         Modifier
@@ -283,6 +301,7 @@ fun MorphingPreferenceContainer(
             }
             .clip(currentShape)
             .background(color = animatedContainerColor, shape = currentShape)
+            .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, currentShape)
             .then(clickableModifier),
         content = content
     )
@@ -319,10 +338,10 @@ fun PreferenceSection(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 6.dp, bottom = 9.dp, top = 6.dp)
+            modifier = Modifier.padding(start = 2.dp, bottom = 8.dp, top = 10.dp)
         )
         Column(
             modifier = Modifier.fillMaxWidth(),
@@ -374,15 +393,16 @@ fun PreferenceItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
-                Box(Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(iconTint.copy(alpha=0.10f)),
+                Box(Modifier.size(24.dp),
                     contentAlignment=Alignment.Center) {
-                    Icon(imageVector=icon,contentDescription=null,tint=iconTint,modifier=Modifier.size(20.dp))
+                    Icon(imageVector=icon,contentDescription=null,tint=iconTint,modifier=Modifier.size(21.dp))
                 }
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
             }
             Column(
                 modifier = Modifier.weight(1f)
@@ -453,14 +473,18 @@ fun SwitchPreferenceItem(
 ) {
     MorphingPreferenceContainer(
         shape = shape,
-        modifier = modifier,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            role = Role.Switch
+            toggleableState = ToggleableState(checked)
+        },
         onClick = { onCheckedChange(!checked) },
         onLongClick = onLongClick
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
@@ -470,7 +494,7 @@ fun SwitchPreferenceItem(
                     tint = if (checked) iconTint else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.width(14.dp))
+                Spacer(modifier = Modifier.width(12.dp))
             }
             Column(
                 modifier = Modifier.weight(1f)
@@ -491,9 +515,38 @@ fun SwitchPreferenceItem(
                 }
             }
             Spacer(modifier = Modifier.width(12.dp))
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange
+            FluentSwitch(checked)
+        }
+    }
+}
+
+/** A settings destination with a separate, labelled toggle. Only the 48 dp
+ * switch owns changes. The rest of the card, including the arrow, opens settings. */
+@Composable
+internal fun ConfigurablePreferenceItem(
+    title: String,
+    summary: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    shape: Shape,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    PreferenceItem(title = title, summary = summary, shape = shape, modifier = modifier, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .semantics { contentDescription = title }
+                    .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
+                contentAlignment = Alignment.Center
+            ) { FluentSwitch(checked) }
+            Spacer(Modifier.width(12.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp)
             )
         }
     }

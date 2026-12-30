@@ -5,6 +5,30 @@ import org.junit.Test
 
 /** 验证扫描缓存提交和用户确认提示的完整顺序。 */
 class HostScanSessionTest {
+    @Test fun dismissAndAutomaticScansKeepTheLastRequestReceipt() {
+        val session = HostScanSession()
+        session.begin(requestId = "first")
+        session.progress(1, 1)
+        session.extensions()
+        assertEquals("first", session.manualReceipt?.requestId)
+        session.saving()
+        session.ready()
+        session.partial()
+        session.dismissResult()
+        session.begin()
+        session.fail()
+        assertEquals(HostScanPhase.PARTIAL, session.manualReceipt?.phase)
+        session.fail("second")
+        assertEquals("second", session.manualReceipt?.requestId)
+        assertEquals(HostScanPhase.FAILED, session.manualReceipt?.phase)
+        session.restoreSavedRequest("first")
+        assertEquals("second", session.manualReceipt?.requestId)
+        val restarted = HostScanSession()
+        restarted.restoreSavedRequest("first")
+        assertEquals(HostScanPhase.IDLE, restarted.manualReceipt?.phase)
+        assertEquals("first", restarted.manualReceipt?.requestId)
+    }
+
     @Test fun extensionProgressReportsRealWorkWithoutReusingCorePercent() {
         val session = HostScanSession()
         session.begin(); session.progress(10, 10); session.extensions()

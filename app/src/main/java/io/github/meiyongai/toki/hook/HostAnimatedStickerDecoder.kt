@@ -77,10 +77,32 @@ internal class HostAnimatedStickerDecoder private constructor(loader: ClassLoade
             return (matched == hashes.keys).also { supported = it }
         }
         fun requireInspectedCode(context: Context) { check(verify(context)) { "Animation decoder host code is not inspected" } }
-        fun open(context: Context, loader: ClassLoader, source: AnimatedStickerData.Sequence, bytes: ByteArray): HostAnimatedStickerDecoder {
-            requireInspectedCode(context)
-            return try { HostAnimatedStickerDecoder(loader, source, bytes) }
-            catch (error: LinkageError) { throw IllegalStateException("Host animation codec unavailable", error) }
+        fun open(context: Context, loader: ClassLoader, source: AnimatedStickerData.Sequence, bytes: ByteArray): Frames {
+            val native = try {
+                requireInspectedCode(context)
+                HostAnimatedStickerDecoder(loader, source, bytes)
+            } catch (_: Exception) { null } catch (_: LinkageError) { null }
+            return Frames(native, source, bytes)
+        }
+    }
+
+    internal class Frames(private var native: HostAnimatedStickerDecoder?,
+                          source: AnimatedStickerData.Sequence, bytes: ByteArray) : AutoCloseable {
+        private val platform by lazy(LazyThreadSafetyMode.NONE) { PlatformStickerFrames(bytes, source) }
+        fun render(index: Int, expected: AnimatedStickerData.Frame, bitmap: Bitmap) {
+            native?.let { decoder ->
+                try {
+                    decoder.render(index, expected, bitmap)
+                    return
+                } catch (_: Exception) { close() } catch (_: LinkageError) { close() }
+            }
+            check(!Thread.currentThread().isInterrupted)
+            platform.render(index, expected, bitmap)
+        }
+        override fun close() {
+            val previous = native
+            native = null
+            try { previous?.close() } catch (_: Exception) { } catch (_: LinkageError) { }
         }
     }
 }

@@ -26,6 +26,7 @@ internal class CaptionPrefetch(
     private var missingTimelineNotified = false
     private var video = ""
     private var url = ""
+    private var loadedIdentity = ""
     @Volatile private var token = 0L
     private var cueIndex = CaptionTimeline.Index(emptyList())
     private var cues = emptyList<CaptionTimeline.Cue>()
@@ -46,7 +47,7 @@ internal class CaptionPrefetch(
     private val attempted = mutableSetOf<String>()
     @Volatile private var closed = false
     private val remoteResume = SubtitleRemoteResume()
-    private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    private val source = CaptionTimelineSource { !closed && token == it }
     private val refreshAhead = object : Runnable {
         override fun run() {
             if (closed || !current() || !translator.canPrefetch(video)) return
@@ -55,23 +56,25 @@ internal class CaptionPrefetch(
             main.postDelayed(this, 1500)
         }
     }
-    private fun disconnectAll() { connections.toList().forEach { it.disconnect() }; connections.clear() }
     fun cueAt(id: String, positionMs: Long): String? =
-        if (id == video) cueIndex.at(positionMs) else null
+        if (timelineReady(id)) cueIndex.at(positionMs) else null
 
-    fun cueRangeAt(id: String, positionMs: Long): CaptionTimeline.Cue? = if (id == video) cueIndex.cueAt(positionMs) else null
-    fun timelineReady(id: String): Boolean = id == video && cues.isNotEmpty() && identityFor(url) == identity(id)
+    fun cueRangeAt(id: String, positionMs: Long): CaptionTimeline.Cue? = if (timelineReady(id)) cueIndex.cueAt(positionMs) else null
+    fun timelineReady(id: String): Boolean =
+        matchesTimeline(id, video, loadedIdentity, identity(id), cues.isNotEmpty())
 
     fun update(id: String, text: String, valid: () -> Boolean) {
         if (closed) return
         val trackUrl = track(id).orEmpty()
+        val nextIdentity = if (trackUrl.isEmpty()) restoredIdentity(id) else identityFor(trackUrl)
         val changed = latestText != text
         latestText = text; current = valid
         val networkResumed = remoteResume.observe(android.os.SystemClock.uptimeMillis(), TranslationNetworkPolicy::remoteAvailable)
-        if (video != id || identityFor(url) != identityFor(trackUrl) || networkResumed && cues.isEmpty()) {
+        if (video != id || loadedIdentity != nextIdentity || networkResumed && cues.isEmpty()) {
+            loadedIdentity = nextIdentity
             video = id; url = trackUrl; cues = emptyList(); normalized = emptyList(); index = -1
             token++
-            disconnectAll()
+            source.disconnectAll()
             foregroundWorker.queue.clear()
             worker.queue.clear()
             currentLoading = false; currentRetryAt = 0L; currentFailures = 0
@@ -82,7 +85,7 @@ internal class CaptionPrefetch(
             batches.reset()
             retryDownloads.clear()
             checkedAheadAt = 0L
-            timelines[identityFor(trackUrl)]?.let {
+            timelines[loadedIdentity]?.let {
                 cues = it; normalized = it.map { cue -> CaptionTimeline.normalize(cue.text) }
                 queue()
             }
@@ -100,21 +103,27 @@ internal class CaptionPrefetch(
         main.postDelayed(refreshAhead, 1500)
     }
     private fun fetch(location: String, generation: Long, remote: LocalOnlyRequest): List<CaptionTimeline.Cue> =
-        fetchTimeline?.invoke(location, generation, remote) ?: loadCues(location, generation, remote)
+        fetchTimeline?.invoke(location, generation, remote) ?: source.loadCues(location, generation, remote)
 
     private fun ensureCurrentTimeline() {
         val local = HostCaptionFile.isLocal(url)
+        val id = video
+        val archivedOnly = url.isEmpty() && OfflinePlaybackContext.state.selectedOffline(id) && !realtimeSelected(id)
         if (closed || !current() || !translator.canPrefetch(video) || cues.isNotEmpty() && !local ||
-            url.isBlank() || currentLoading || android.os.SystemClock.uptimeMillis() < currentRetryAt) return
+            (!archivedOnly && url.isBlank()) || currentLoading || android.os.SystemClock.uptimeMillis() < currentRetryAt) return
         val generation = token
         val trackUrl = url // A retry uses the newest signed URL, not the first failed one.
-        val identity = identityFor(trackUrl)
+        val requestedTrack = loadedIdentity
         val remote = TranslationNetworkPolicy.capture()
         currentLoading = true
         try {
             foregroundWorker.execute {
                 if (closed || token != generation) return@execute
-                val parsed = try { fetch(trackUrl, generation, remote) } catch (error: Exception) {
+                val identity = if (archivedOnly) CaptionTimelineDiskCache.archivedTrack(id).orEmpty() else requestedTrack
+                val parsed = try {
+                    if (archivedOnly) CaptionTimelineDiskCache.read(identity)?.let(CaptionTimeline::parse).orEmpty()
+                    else fetch(trackUrl, generation, remote)
+                } catch (error: Exception) {
                     if (token == generation) HookRuntime.event("CaptionPrefetch", "current fetch failed=${error.javaClass.simpleName}")
                     emptyList()
                 }
@@ -124,10 +133,15 @@ internal class CaptionPrefetch(
                     if (closed || token != generation) return@post
                     currentLoading = false
                     if (parsed.isNotEmpty()) {
+                        if (archivedOnly) {
+                            if (!current() || !translator.canPrefetch(id) || !restoreOffline(id, identity)) return@post
+                            loadedIdentity = identity
+                        }
                         cues = parsed; normalized = keys
                         timelines[identity] = parsed
                         currentFailures = 0
                         currentRetryAt = if (local) android.os.SystemClock.uptimeMillis() + 1500 else 0L
+                        if (current() && timelineReady(video)) translator.timelineUpdated?.invoke(video)
                         HookRuntime.event("CaptionPrefetch", "current timeline ready cues=${parsed.size}")
                         queue()
                     } else {
@@ -153,7 +167,7 @@ internal class CaptionPrefetch(
     }
 
     private fun warmUpcoming() {
-        if (!current()) return
+        if (!current() || !translator.allowLookAhead()) return
         if (upcoming.isNotEmpty() && upcoming.all { track ->
                 track.url.isBlank() || timelines[identityFor(track.url)]?.let { cues -> translator.completed(track.video, cues.map { it.text }) } == true
             }) {
@@ -221,71 +235,11 @@ internal class CaptionPrefetch(
             !closed && token == generation && current() && translator.canPrefetch(video)
         }
     }
-    private fun loadCues(location: String, generation: Long, remote: LocalOnlyRequest): List<CaptionTimeline.Cue> {
-        check(!closed && token == generation)
-        val identity = identityFor(location)
-        // Real-time captions are host-private WEBVTT files and can grow while playing.
-        // Read them before an archived body; never turn a local path into an HTTPS request.
-        if (HostCaptionFile.isLocal(location)) {
-            val app = checkNotNull(HookRuntime.hostContext)
-            val body = HostCaptionFile.read(app.filesDir, location) { !closed && token == generation }
-            val parsed = CaptionTimeline.parse(body)
-            if (parsed.isNotEmpty() && !closed && token == generation) CaptionTimelineDiskCache.save(identity, body)
-            return parsed
-        }
-        CaptionTimelineDiskCache.read(identity)?.let { stored ->
-            val parsed = CaptionTimeline.parse(stored)
-            if (parsed.isNotEmpty()) return parsed
-        }
-        val body = read(location, generation, remote)
-        val parsed = CaptionTimeline.parse(body)
-        if (parsed.isNotEmpty() && !closed && token == generation) CaptionTimelineDiskCache.save(identity, body)
-        return parsed
-    }
-
-    private fun read(location: String, generation: Long, remote: LocalOnlyRequest): String {
-        var next = location
-        repeat(4) {
-            check(!closed && token == generation)
-            val address = URL(next)
-            require(address.protocol == "https")
-            val host = address.host.lowercase()
-            require(domains.any { host == it || host.endsWith(".$it") })
-            check(!closed && token == generation && remote.permitsNetwork()) { "Local-only caption file unavailable" }
-            val request = address.openConnection() as HttpURLConnection
-            connections.add(request)
-            request.connectTimeout = 5000; request.readTimeout = 5000; request.instanceFollowRedirects = false
-            try {
-                check(!closed && token == generation && remote.permitsNetwork()) { "Caption network access revoked" }
-                val code = request.responseCode
-                if (code in listOf(301, 302, 303, 307, 308)) {
-                    next = URL(address, request.getHeaderField("Location") ?: error("redirect")).toString()
-                } else {
-                    require(code == 200 && request.contentLengthLong <= 1_048_576)
-                    val bytes = request.inputStream.use { input ->
-                        java.io.ByteArrayOutputStream().use { output ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                check(!closed && token == generation && remote.permitsNetwork())
-                                val size = input.read(buffer); if (size < 0) break
-                                require(output.size() + size <= 1_048_576)
-                                output.write(buffer, 0, size)
-                            }
-                            output.toByteArray()
-                        }
-                    }
-                    require(bytes.size <= 1_048_576)
-                    return bytes.toString(Charsets.UTF_8)
-                }
-            } finally { request.disconnect(); connections.remove(request) }
-        }
-        error("redirect limit")
-    }
     fun cancel() {
         main.removeCallbacks(refreshAhead)
-        token++; disconnectAll(); foregroundWorker.queue.clear(); worker.queue.clear()
+        token++; source.disconnectAll(); foregroundWorker.queue.clear(); worker.queue.clear()
         currentLoading = false; currentRetryAt = 0L; currentFailures = 0; missingTimelineNotified = false
-        video = ""; url = ""; latestText = ""; index = -1
+        video = ""; url = ""; loadedIdentity = ""; latestText = ""; index = -1
         cues = emptyList(); normalized = emptyList(); current = { false }
         upcoming = emptyList(); loading.clear(); attempted.clear(); checkedAheadAt = 0L
         batches.reset(); retryDownloads.clear()
@@ -294,6 +248,11 @@ internal class CaptionPrefetch(
     override fun close() { closed = true; cancel(); foregroundWorker.shutdown(); worker.shutdown(); timelines.clear() }
 
     companion object {
+        internal fun matchesTimeline(requested: String, loaded: String, loadedTrack: String,
+            selectedTrack: String, hasCues: Boolean): Boolean =
+            hasCues && requested.isNotBlank() && requested == loaded && loadedTrack.isNotEmpty() &&
+                loadedTrack == selectedTrack && !selectedTrack.startsWith("live:")
+
         private fun downloadWorker(capacity: Int) = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS,
             ArrayBlockingQueue(capacity), ThreadPoolExecutor.AbortPolicy())
         internal fun retryDelay(failures: Int): Long = (1500L shl (failures.coerceIn(1, 5) - 1)).coerceAtMost(15_000)
@@ -310,10 +269,11 @@ internal class CaptionPrefetch(
             return (current.take(3).map { CaptionTranslationInput(video, it) } + future +
                 current.drop(3).map { CaptionTranslationInput(video, it) }).distinct()
         }
-        private val domains = setOf("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
-            "byteoversea.com", "ibytedtos.com", "muscdn.com", "tiktok.com", "ibyteimg.com")
         private val tracks = LinkedHashMap<String, String>()
         private val trackIdentities = LinkedHashMap<String, String>()
+        // A confirmed realtime selection can lack a file. Keep the offline record, but never
+        // let a stale feed candidate or its timeline override live renderer frames.
+        private val realtime = LinkedHashMap<String, Int>()
         private const val PREF_NAME = "toki_subtitle_tracks"
         private const val KEY_JSON = "tracks"
         private var persisted = false
@@ -366,11 +326,19 @@ internal class CaptionPrefetch(
         @Synchronized fun noteCandidate(video: String, location: String?) {
             loadTracks()
             // Playback selection is authoritative; a stale feed model cannot flip it back.
-            if (video !in tracks) note(video, location)
+            if (!location.isNullOrBlank() && video.isNotBlank() && video !in tracks && video !in realtime) note(video, location)
+        }
+        @Synchronized fun noteRealtime(video: String, subId: Int) {
+            if (video.isBlank() || subId == -1) return
+            if (restored?.first == video) restored = null
+            realtime[video] = subId
+            while (realtime.size > 128) realtime.remove(realtime.keys.first())
         }
         private fun identityFor(location: String): String = if (location.isBlank()) "" else trackFingerprint(location)
         @Synchronized fun note(video: String, location: String?) {
             loadTracks()
+            if (restored?.first == video) restored = null
+            realtime.remove(video)
             if (!location.isNullOrBlank()) {
                 if (tracks[video] == location) return
                 tracks[video] = location
@@ -386,8 +354,22 @@ internal class CaptionPrefetch(
             }
             persistTracks()
         }
-        @Synchronized private fun track(video: String) = tracks[video]
-        @Synchronized fun identity(video: String): String = trackIdentities[video].orEmpty()
+        @Synchronized private fun track(video: String) = if (video in realtime) null else tracks[video]
+        private var restored: Pair<String, String>? = null
+        @Synchronized private fun realtimeSelected(video: String) = video in realtime
+        @Synchronized private fun restoredIdentity(video: String): String =
+            restored?.takeIf { it.first == video && video !in realtime && OfflinePlaybackContext.state.selectedOffline(video) }
+                ?.second.orEmpty()
+
+        @Synchronized private fun restoreOffline(video: String, identity: String): Boolean {
+            if (identity.isEmpty() || video in realtime || video in tracks ||
+                !OfflinePlaybackContext.state.selectedOffline(video)) return false
+            restored = video to identity
+            return true
+        }
+
+        @Synchronized fun identity(video: String): String = realtime[video]?.let { "live:$it" }
+            ?: trackIdentities[video] ?: restoredIdentity(video)
 
         /** Only the stable digest partitions translations; signed URLs are kept in host-private track preferences. */
         internal fun trackFingerprint(location: String): String {
@@ -415,6 +397,83 @@ internal class CaptionPrefetch(
     }
 }
 
+/** Same disk-first, bounded transport for the selected player and completed downloads.
+ * Each owner has its own cancellation generation and connections.
+ */
+internal class CaptionTimelineSource(private val valid: (Long) -> Boolean) {
+    private val connections = java.util.concurrent.ConcurrentHashMap.newKeySet<HttpURLConnection>()
+    fun disconnectAll() { connections.toList().forEach { it.disconnect() }; connections.clear() }
+    private val domains = setOf("tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com",
+            "byteoversea.com", "ibytedtos.com", "muscdn.com", "tiktok.com", "ibyteimg.com")
+    fun loadCues(location: String, generation: Long, remote: LocalOnlyRequest): List<CaptionTimeline.Cue> {
+        check(valid(generation))
+        val identity = CaptionPrefetch.trackFingerprint(location)
+        // Real-time captions are host-private WEBVTT files and can grow while playing.
+        // Read them before an archived body; never turn a local path into an HTTPS request.
+        if (HostCaptionFile.isLocal(location)) {
+            val app = checkNotNull(HookRuntime.hostContext)
+            val body = try {
+                HostCaptionFile.read(app.filesDir, location) { valid(generation) }
+            } catch (_: java.io.FileNotFoundException) {
+                // The host removes its temporary WEBVTT after playback. Only an exact archived
+                // match may replace a missing, previously validated file. Never fetch a path.
+                check(valid(generation))
+                return CaptionTimelineDiskCache.read(identity)?.let(CaptionTimeline::parse).orEmpty()
+            }
+            val parsed = CaptionTimeline.parse(body)
+            if (parsed.isNotEmpty() && valid(generation)) CaptionTimelineDiskCache.save(identity, body)
+            return parsed
+        }
+        CaptionTimelineDiskCache.read(identity)?.let { stored ->
+            val parsed = CaptionTimeline.parse(stored)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val body = read(location, generation, remote)
+        val parsed = CaptionTimeline.parse(body)
+        if (parsed.isNotEmpty() && valid(generation)) CaptionTimelineDiskCache.save(identity, body)
+        return parsed
+    }
+
+    private fun read(location: String, generation: Long, remote: LocalOnlyRequest): String {
+        var next = location
+        repeat(4) {
+            check(valid(generation))
+            val address = URL(next)
+            require(address.protocol == "https")
+            val host = address.host.lowercase()
+            require(domains.any { host == it || host.endsWith(".$it") })
+            check(valid(generation) && remote.permitsNetwork()) { "Local-only caption file unavailable" }
+            val request = address.openConnection() as HttpURLConnection
+            connections.add(request)
+            request.connectTimeout = 5000; request.readTimeout = 5000; request.instanceFollowRedirects = false
+            try {
+                check(valid(generation) && remote.permitsNetwork()) { "Caption network access revoked" }
+                val code = request.responseCode
+                if (code in listOf(301, 302, 303, 307, 308)) {
+                    next = URL(address, request.getHeaderField("Location") ?: error("redirect")).toString()
+                } else {
+                    require(code == 200 && request.contentLengthLong <= 1_048_576)
+                    val bytes = request.inputStream.use { input ->
+                        java.io.ByteArrayOutputStream().use { output ->
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                check(valid(generation) && remote.permitsNetwork())
+                                val size = input.read(buffer); if (size < 0) break
+                                require(output.size() + size <= 1_048_576)
+                                output.write(buffer, 0, size)
+                            }
+                            output.toByteArray()
+                        }
+                    }
+                    require(bytes.size <= 1_048_576)
+                    return bytes.toString(Charsets.UTF_8)
+                }
+            } finally { request.disconnect(); connections.remove(request) }
+        }
+        error("redirect limit")
+    }
+}
+
 /** Only verified host realtime-caption files. No content resolver, arbitrary path or network fallback. */
 internal object HostCaptionFile {
     private const val MAX_BYTES = 1_048_576
@@ -427,6 +486,7 @@ internal object HostCaptionFile {
         val named = if (location.startsWith("file:")) java.io.File(java.net.URI(location)) else java.io.File(location)
         val file = named.canonicalFile
         require(file.parentFile == allowed && file.name.startsWith("cla_realtime_")) { "Caption file outside host realtime directory" }
+        if (!file.exists()) throw java.io.FileNotFoundException("Caption file expired")
         require(file.isFile && file.length() in 1..MAX_BYTES.toLong()) { "Local caption file missing or oversized" }
         return file.inputStream().use { input ->
             val output = java.io.ByteArrayOutputStream()

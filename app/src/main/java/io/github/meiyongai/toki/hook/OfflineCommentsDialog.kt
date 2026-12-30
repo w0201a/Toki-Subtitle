@@ -60,17 +60,17 @@ internal object OfflineCommentsDialog {
         var pageTimeout: Runnable? = null
         var loadingLocal = false
         var fetching = false
-        var onlineContinuation = false
-        var preparing = false
-        var translationOnly = false
         var nextReplyTurn = true
         var continueStream: () -> Unit = {}
         var translateLoaded: () -> Unit = {}
         var reloadForLimit: () -> Unit = {}
         var displayedLimit: Int? = null
         var displayedQuotas: OfflineCommentBudget.Quotas? = null
-        var mediaEpoch = 0L
-        var mediaTasks = 0
+        val actions = OfflineCommentActions()
+        fun postTranslation() = main.post(actions.guard { if (actions.preparing) translateLoaded() })
+        fun schedulePage() {
+            if (actions.canPage) main.postDelayed(actions.guard { continueStream() }, 150L)
+        }
         fun feedback(message: String, busy: Boolean = false) { sheet.feedback(message, busy) }
         val attemptedTranslations = mutableSetOf<String>()
         val mediaWorker = ThreadPoolExecutor(1, 1, 0, TimeUnit.MILLISECONDS, ArrayBlockingQueue(8), ThreadPoolExecutor.AbortPolicy())
@@ -92,19 +92,19 @@ internal object OfflineCommentsDialog {
         }
         fun refreshButtons() {
             val snapshot = adapter.snapshot
-            online.isEnabled = !closed.get() && (!loadingLocal || onlineContinuation)
-            online.setText(if (onlineContinuation || preparing || mediaTasks > 0) R.string.toki_action_stop else R.string.toki_stream_online)
-            nextPage.isEnabled = !closed.get() && !fetching && !loadingLocal && !preparing && snapshot != null
+            online.isEnabled = !closed.get() && !loadingLocal
+            online.setText(if (actions.running || fetching) R.string.toki_action_stop else R.string.toki_stream_online)
+            nextPage.isEnabled = !closed.get() && !fetching && !loadingLocal && !actions.running && snapshot != null
             sheet.reload.isEnabled = !closed.get() && !fetching && !loadingLocal
             limitButton.isEnabled = snapshot != null && !loadingLocal && !closed.get()
-            sheet.progress.visibility = if (fetching || loadingLocal || preparing || mediaTasks > 0) android.view.View.VISIBLE else android.view.View.GONE
+            sheet.progress.visibility = if (fetching || loadingLocal || actions.running) android.view.View.VISIBLE else android.view.View.GONE
             sheet.reload.setText(if (loadingLocal) R.string.offline_comments_loading else R.string.offline_comments_reload)
-            nextPage.setText(if (preparing) R.string.toki_action_translating else R.string.toki_stream_translate)
+            nextPage.setText(if (actions.preparing) R.string.toki_action_translating else R.string.toki_stream_translate)
             sheet.more.visibility = android.view.View.GONE
             sheet.footer.text = context.getString(when {
                 fetching || loadingLocal -> R.string.toki_stream_loading
                 snapshot != null && quotas(snapshot.account).rootCount(snapshot.rows) >= effectiveLimit(snapshot.account) -> R.string.toki_stream_limit
-                adapter.hasNext || onlineContinuation -> R.string.toki_stream_hint
+                adapter.hasNext || actions.canPage -> R.string.toki_stream_hint
                 else -> R.string.toki_stream_end
             }, snapshot?.let { effectiveLimit(it.account) } ?: 0)
         }
@@ -134,59 +134,88 @@ internal object OfflineCommentsDialog {
             }
             refreshButtons()
         }
+        fun endPass(message: Int) {
+            actions.endPass()
+            feedback(context.getString(message))
+            refreshButtons()
+            schedulePage()
+        }
         val translation = CachedCommentTranslationSession(
             post = { runnable, delay -> main.postDelayed(runnable, delay); Unit }, remove = { main.removeCallbacks(it) },
             valid = { valid() && translatingSnapshot != null && adapter.snapshot === translatingSnapshot },
             changed = { row, target, state ->
                 adapter.update(row, target, state)
-                if (!state.busy && state.translated == null && preparing) {
+                if (!state.busy && state.cacheableTranslation == null) {
+                    actions.endRow()
+                    refreshButtons()
                     feedback(context.getString(if (state.failed > 0) R.string.cached_comment_partial_translation else R.string.cached_comment_translation_unchanged, state.failed))
-                    main.post { translateLoaded() }
+                    if (actions.preparing) postTranslation()
                 }
             },
             complete = { row, target, text ->
                 val snapshot = translatingSnapshot
                 if (snapshot != null && valid()) {
                     val token = generation.get()
+                    val action = actions.epoch
                     try { worker.execute {
                         val result=try{
-                            if(!valid()||generation.get()!=token)throw IllegalStateException("Cancelled")
+                            if(!actions.current(action)||!valid()||generation.get()!=token)throw IllegalStateException("Cancelled")
                             check(OfflineCommentArchive.updateTranslation(app,snapshot,row,target,text)) { "No matching archived comment" }
                             CommentTranslationStore.Saved.COMMITTED
                         }catch(_:Exception){CommentTranslationStore.Saved.UNAVAILABLE}
-                        main.post { if(!closed.get()&&generation.get()==token&&valid()&&adapter.snapshot===snapshot)
+                        main.post { if(actions.current(action)&&!closed.get()&&generation.get()==token&&valid()&&adapter.snapshot===snapshot)
                             {
+                                actions.endRow()
                                 adapter.saved(row,target,text,result)
                                 if (result == CommentTranslationStore.Saved.COMMITTED) {
                                     adapter.snapshot?.let { old -> adapter.submit(old.copy(rows = old.rows.map { if (it.id == row.id && it.source == row.source) it.copy(translation = text, language = target) else it }), retain = true) }
                                 }
                                 feedback(context.getString(if (result == CommentTranslationStore.Saved.COMMITTED) R.string.cached_comment_translation_saved else R.string.cached_comment_translation_save_failed, target))
                                 refreshButtons()
-                                if (preparing) main.post { translateLoaded() }
+                                if (actions.preparing) postTranslation()
                             } }
                     } } catch (_: java.util.concurrent.RejectedExecutionException) {
-                        preparing = false; feedback(context.getString(R.string.offline_comments_busy)); refreshButtons()
+                        actions.endRow(); endPass(R.string.offline_comments_busy)
                     }
                 }
             })
         fun requestTranslation(snapshot: OfflineCommentData.Snapshot, row: OfflineCommentData.Row) {
             if (!valid() || adapter.snapshot !== snapshot) return
-            if (translation.busy || fetching) {
+            if (actions.rowPending || fetching) {
                 Toast.makeText(context, context.getString(R.string.cached_comment_translation_busy), Toast.LENGTH_SHORT).show(); return
             }
             val remote = TranslationNetworkPolicy.capture()
-            if (!remote.permitsNetwork()) { feedback(context.getString(R.string.comment_page_network_unavailable)); TranslationNetworkPolicy.showMissingTranslation(); preparing = false; refreshButtons(); return }
+            if (!remote.permitsNetwork()) {
+                actions.finish()
+                feedback(context.getString(R.string.comment_page_network_unavailable))
+                TranslationNetworkPolicy.showMissingTranslation()
+                refreshButtons()
+                return
+            }
             val channel = try { CachedCommentTranslateHook.channel() } catch (_: Exception) { null }
-            if (channel == null) { feedback(context.getString(R.string.cached_comment_prepare)); Toast.makeText(context, context.getString(R.string.cached_comment_prepare), Toast.LENGTH_LONG).show(); preparing = false; refreshButtons(); return }
+            if (channel == null) {
+                // A missing translation channel does not revoke the explicit page request.
+                endPass(R.string.cached_comment_prepare)
+                return
+            }
+            actions.beginRow()
+            refreshButtons()
             translatingSnapshot = snapshot
             feedback(context.getString(R.string.toki_action_translating), true)
             attemptedTranslations += row.id + ":" + row.source
-            translation.start(row, channel.target) { text, done ->
+            val started = translation.start(row, channel.target) { text, done ->
                 if (!valid() || !remote.permitsNetwork()) { done(null); AutoCloseable { } }
                 else channel.translate(text) { value -> done(if (remote.permitsNetwork()) value else null) }
             }
+            if (!started) {
+                actions.endRow()
+                endPass(R.string.cached_comment_prepare)
+            }
         }
-        adapter = OfflineCommentListAdapter(context, ::valid, ::requestTranslation, ::renderSummary)
+        adapter = OfflineCommentListAdapter(context, ::valid, { snapshot, row ->
+            if (!actions.running) requestTranslation(snapshot, row)
+            else feedback(context.getString(R.string.cached_comment_translation_busy), true)
+        }, ::renderSummary)
         val mediaRefresh = Runnable { if (!closed.get() && valid()) adapter.notifyDataSetChanged() }
         val mediaSubscription = OfflineCommentMediaStore.observe { main.removeCallbacks(mediaRefresh); main.postDelayed(mediaRefresh, 120L) }
         // Handler.hasCallbacks is API29+. Coalesce on the main thread without delaying
@@ -219,15 +248,29 @@ internal object OfflineCommentsDialog {
                 feedback(context.getString(R.string.toki_action_mode, modeButtons.getValue(mode).text))
             } catch (_: Exception) { feedback(context.getString(R.string.manual_comment_save_error)) }
         }
+        fun cancelOnline() {
+            actions.cancel()
+            mediaWorker.queue.clear()
+            cancelPage()
+            translation.cancel()
+            translatingSnapshot = null
+            adapter.cancelPending()
+        }
+        fun stopOnline() {
+            if (closed.get()) return
+            val running = actions.running || fetching
+            cancelOnline()
+            if (running) feedback(context.getString(R.string.toki_action_stopped))
+            refreshButtons()
+        }
         val cancelSubscription = CachedCommentTranslateHook.watch {
-            translation.cancel(); adapter.cancelPending(); preparing = false; onlineContinuation = false
-            feedback(context.getString(R.string.toki_action_stopped)); refreshButtons()
+            if (Looper.myLooper() == main.looper) stopOnline() else main.post(actions.guard { stopOnline() })
         }
         val configSubscription = io.github.meiyongai.toki.subtitle.provider.ConfigClient.addStateListener { snapshot ->
             if (snapshot != null) main.post {
                 if (valid()) {
                     val limit = adapter.snapshot?.let { effectiveLimit(it.account) }
-                    if (limit != null && displayedLimit != null && (limit != displayedLimit || adapter.snapshot?.let { quotas(it.account) } != displayedQuotas) && !fetching && !translation.busy) reloadForLimit()
+                    if (limit != null && displayedLimit != null && (limit != displayedLimit || adapter.snapshot?.let { quotas(it.account) } != displayedQuotas) && !fetching && !actions.rowPending) reloadForLimit()
                     val mode = configuredMode()
                     if (adapter.mode() != mode) {
                         adapter.setMode(mode)
@@ -237,52 +280,47 @@ internal object OfflineCommentsDialog {
                 }
             }
             if (snapshot == null || snapshot.boolean(TranslationNetworkPolicy.KEY)) {
-                mediaEpoch++
-                onlineContinuation = false; preparing = false
-                val wasFetching = fetching; cancelPage()
-                if (wasFetching) networkStatus.text = context.getString(R.string.comment_page_cancelled)
-                refreshButtons()
+                if (Looper.myLooper() == main.looper) stopOnline() else main.post(actions.guard { stopOnline() })
             }
         }
         fun prepareMedia(snapshot: OfflineCommentData.Snapshot) {
             val assets = snapshot.rows.flatMap { it.media }.distinctBy { it.id }
-            if (assets.isEmpty() || !TranslationNetworkPolicy.capture().permitsNetwork()) return
+            val remote = TranslationNetworkPolicy.capture()
+            if (assets.isEmpty() || !remote.permitsNetwork()) return
             val account = snapshot.account
-            val token = mediaEpoch
-            mediaTasks++; feedback(context.getString(R.string.toki_stream_media, assets.size), true)
+            val token = actions.beginMedia()
+            fun active() = !closed.get() && actions.current(token) && current() &&
+                reader.accountMatches(account) && remote.permitsNetwork()
+            feedback(context.getString(R.string.toki_stream_media, assets.size), true)
             try { mediaWorker.execute {
                 var saved = 0; var failed = 0
                 for (asset in assets) {
-                    if (closed.get() || token != mediaEpoch || !current() || !reader.accountMatches(account) || !TranslationNetworkPolicy.capture().permitsNetwork()) break
+                    if (!active()) break
                     try {
-                        OfflineCommentMediaStore.cache(app, account, video, asset) {
-                            !closed.get() && token == mediaEpoch && current() && reader.accountMatches(account) && TranslationNetworkPolicy.capture().permitsNetwork()
-                        }
+                        OfflineCommentMediaStore.cache(app, account, video, asset, ::active)
                         saved++
                     } catch (_: Exception) { failed++ }
                 }
-                main.post { mediaTasks = (mediaTasks - 1).coerceAtLeast(0); if (!closed.get() && token == mediaEpoch && valid()) {
-                    feedback(context.getString(R.string.toki_stream_media_done, saved, failed))
-                    refreshButtons()
-                    adapter.notifyDataSetChanged()
-                } }
+                main.post {
+                    if (actions.finishMedia(token) && valid()) {
+                        feedback(context.getString(R.string.toki_stream_media_done, saved, failed))
+                        refreshButtons()
+                        adapter.notifyDataSetChanged()
+                    }
+                }
             } } catch (_: java.util.concurrent.RejectedExecutionException) {
-                mediaTasks = (mediaTasks - 1).coerceAtLeast(0)
+                actions.finishMedia(token)
                 feedback(context.getString(R.string.offline_comment_media_missing)); refreshButtons()
             }
         }
         translateLoaded = {
-            if (!closed.get() && valid() && !translation.busy && !fetching) {
+            if (actions.preparing && valid() && !actions.rowPending && !fetching) {
                 val snapshot = adapter.snapshot
                 val row = snapshot?.rows?.firstOrNull {
                     it.source.isNotBlank() && !it.sourceTruncated && it.translation.isNullOrBlank() && it.id + ":" + it.source !in attemptedTranslations
                 }
-                if (snapshot != null && row != null) {
-                    if ((try { CachedCommentTranslateHook.channel() } catch (_: Exception) { null }) == null || !TranslationNetworkPolicy.capture().permitsNetwork()) {
-                        preparing = false; feedback(context.getString(R.string.cached_comment_prepare)); refreshButtons()
-                    } else requestTranslation(snapshot, row)
-                }
-                else { preparing = false; feedback(context.getString(R.string.toki_action_translation_done)); refreshButtons(); if (!translationOnly) continueStream() }
+                if (snapshot != null && row != null) requestTranslation(snapshot, row)
+                else endPass(R.string.toki_action_translation_done)
             }
         }
         list.adapter = adapter
@@ -290,7 +328,7 @@ internal object OfflineCommentsDialog {
             override fun onScrollStateChanged(view: AbsListView?, scrollState: Int) = Unit
             override fun onScroll(view: AbsListView?, firstVisibleItem: Int, visibleItemCount: Int, totalItemCount: Int) {
                 if (totalItemCount > 0 && firstVisibleItem + visibleItemCount >= totalItemCount - 3) {
-                    if (adapter.hasNext) adapter.append() else main.post { continueStream() }
+                    if (adapter.hasNext) adapter.append() else main.post(actions.guard { continueStream() })
                 }
             }
         })
@@ -299,9 +337,11 @@ internal object OfflineCommentsDialog {
         fun load() {
             if (closed.get() || !current()) return
             val token = generation.incrementAndGet()
-            cancelPage(); translation.cancel(); translatingSnapshot = null; loadingLocal = true
+            cancelOnline()
+            loadingLocal = true
             val preferredTarget = try { CachedCommentTranslateHook.channel()?.target } catch (_: Exception) { null }
-            mediaEpoch++; adapter.submit(null); feedback(context.getString(R.string.offline_comments_loading), true); onlineContinuation = false; preparing = false; attemptedTranslations.clear()
+            adapter.submit(null); feedback(context.getString(R.string.offline_comments_loading), true)
+            attemptedTranslations.clear()
             status.text = context.getString(R.string.offline_comments_loading)
             sheet.summary.text = status.text
             worker.queue.clear() // Only obsolete memory tasks, never cache files or records.
@@ -363,7 +403,7 @@ internal object OfflineCommentsDialog {
             }
         }
         refreshCached = refresh@{
-            if (!cacheDirty || cacheReading || closed.get() || loadingLocal || fetching || translation.busy || !valid()) return@refresh
+            if (!cacheDirty || cacheReading || closed.get() || loadingLocal || fetching || actions.preparing || actions.rowPending || !valid()) return@refresh
             val before = adapter.snapshot ?: return@refresh
             val token = generation.get()
             val limits = quotas(before.account)
@@ -373,7 +413,7 @@ internal object OfflineCommentsDialog {
                 val state = try { OfflineCommentArchive.state(app, before.account, video) } catch (_: Exception) { "partial" }
                 main.post {
                     cacheReading = false
-                    if (!closed.get() && generation.get() == token && adapter.snapshot === before && !loadingLocal && !fetching && !translation.busy && valid()) {
+                    if (!closed.get() && generation.get() == token && adapter.snapshot === before && !loadingLocal && !fetching && !actions.preparing && !actions.rowPending && valid()) {
                         if (read != null) {
                             storedCounts = read.stored; archiveState = state
                             if (read.snapshot != before) {
@@ -390,10 +430,10 @@ internal object OfflineCommentsDialog {
             val limit = selected?.let { effectiveLimit(it.account) } ?: OfflineCommentPreferences.limit(ConfigClient.getString(OfflineCommentPreferences.LIMIT))
             if (selected != null && (if (replyRoot == null) quotas(selected.account).rootCount(selected.rows) >= limit
                 else !quotas(selected.account).acceptsReplies(selected.rows, replyRoot))) {
-                onlineContinuation = false; preparing = false; feedback(context.getString(R.string.offline_comment_limit_reached)); refreshButtons(); return
+                actions.finish(); feedback(context.getString(R.string.offline_comment_limit_reached)); refreshButtons(); return
             }
             if (closed.get() || !current() || loadingLocal || fetching) return
-            if (translation.busy) { networkStatus.text = context.getString(R.string.cached_comment_translation_busy); return }
+            if (actions.rowPending || actions.preparing) { networkStatus.text = context.getString(R.string.cached_comment_translation_busy); return }
             val old = adapter.snapshot
             if (replyRoot == null) {
                 if (cursor > 0 && (old == null || old.nextCursor != cursor || !valid())) return
@@ -402,7 +442,7 @@ internal object OfflineCommentsDialog {
                 if (cursor > 0 && (old.replyCursors[replyRoot]?.next != cursor || old.replyCursors[replyRoot]?.hasMore != true)) return
             }
             val remote = TranslationNetworkPolicy.capture()
-            if (!remote.permitsNetwork()) { onlineContinuation = false; preparing = false; feedback(context.getString(R.string.comment_page_network_unavailable)); refreshButtons(); return }
+            if (!remote.permitsNetwork()) { actions.finish(); feedback(context.getString(R.string.comment_page_network_unavailable)); refreshButtons(); return }
             val token = generation.incrementAndGet()
             translation.cancel(); translatingSnapshot = null
             val op = CommentPageOperation(); pageOperation = op; fetching = true
@@ -410,7 +450,7 @@ internal object OfflineCommentsDialog {
             val preferredTarget = try { CachedCommentTranslateHook.channel()?.target } catch (_: Exception) { null }
             fun failed(error: Throwable?) {
                 if (closed.get() || generation.get() != token || pageOperation !== op) return
-                onlineContinuation = false; preparing = false
+                actions.finish()
                 cancelPage(); refreshButtons()
                 networkStatus.text = context.getString(if (error?.message == "Comment snapshot capacity reached")
                     R.string.comment_page_capacity else R.string.comment_page_failed)
@@ -450,15 +490,16 @@ internal object OfflineCommentsDialog {
                                         val firstTop = list.getChildAt(0)?.top ?: 0
                                         adapter.submit(value.first, retain = true)
                                         list.setSelectionFromTop(firstPosition, firstTop)
+                                        actions.pageReady()
                                         prepareMedia(value.first)
-                                        refreshButtons()
-                                        if (preparing) main.post { translateLoaded() } else if (onlineContinuation) main.postDelayed({ continueStream() }, 150L)
+                                        if (actions.preparing) postTranslation()
                                         feedback(context.getString(when (value.second) {
                                             CommentSnapshotStore.Saved.COMMITTED -> R.string.comment_page_saved
                                             CommentSnapshotStore.Saved.FULL -> R.string.comment_page_not_saved_full
                                             CommentSnapshotStore.Saved.UNAVAILABLE -> R.string.comment_page_not_saved
                                             CommentSnapshotStore.Saved.CANCELLED -> R.string.comment_page_cancelled
                                         }))
+                                        refreshButtons()
                                     }
                                 }
                             } } catch (error: java.util.concurrent.RejectedExecutionException) { main.post { failed(error) } }
@@ -494,7 +535,7 @@ internal object OfflineCommentsDialog {
                 }.show()
         }
         adapter.loadReplies = { snapshot, row ->
-            if (adapter.snapshot === snapshot) {
+            if (adapter.snapshot === snapshot && !actions.running && !fetching) {
                 val saved = snapshot.replyCursors[row.id]
                 val cursor = if (saved?.hasMore == true) saved.next ?: 0L else 0L
                 feedback(context.getString(R.string.comment_reply_loading), true)
@@ -507,8 +548,7 @@ internal object OfflineCommentsDialog {
                 if (!current()) { dialog.dismiss(); return }
                 val snapshot = adapter.snapshot
                 if (snapshot != null && !reader.accountMatches(snapshot.account)) {
-                    generation.incrementAndGet(); cancelPage(); translation.cancel(); translatingSnapshot = null; adapter.submit(null)
-                    onlineContinuation = false; preparing = false
+                    generation.incrementAndGet(); cancelOnline(); adapter.submit(null)
                     status.text = context.getString(R.string.offline_comments_account_changed)
                     networkStatus.text = ""; refreshButtons()
                 }
@@ -517,7 +557,7 @@ internal object OfflineCommentsDialog {
             }
         }
         fun release() {
-            closed.set(true); mediaEpoch++; generation.incrementAndGet(); cancelPage(); translation.close()
+            closed.set(true); actions.cancel(); generation.incrementAndGet(); cancelPage(); translation.close()
             cancelSubscription.close(); configSubscription.close(); mediaSubscription.close(); archiveSubscription.close(); translatingSnapshot = null
             worker.shutdown(); worker.queue.clear(); mediaWorker.shutdown(); mediaWorker.queue.clear(); main.removeCallbacksAndMessages(null)
             adapter.submit(null)
@@ -532,15 +572,15 @@ internal object OfflineCommentsDialog {
                 val snapshot = adapter.snapshot
                 if (!closed.get() && valid()) {
                     val limit = snapshot?.let { effectiveLimit(it.account) } ?: OfflineCommentPreferences.limit(ConfigClient.getString(OfflineCommentPreferences.LIMIT))
-                    when (val step = OfflineCommentStreamPlan.next(snapshot, onlineContinuation, fetching || loadingLocal || translation.busy,
+                    when (val step = OfflineCommentStreamPlan.next(snapshot, actions.canPage, fetching || loadingLocal,
                         limit, nextReplyTurn, snapshot?.let { quotas(it.account) } ?: OfflineCommentBudget.Quotas(limit))) {
                         is OfflineCommentStreamPlan.Step.Replies -> { nextReplyTurn = false; requestPage(step.cursor, step.root) }
                         is OfflineCommentStreamPlan.Step.Root -> { nextReplyTurn = true; requestPage(step.cursor) }
                         OfflineCommentStreamPlan.Step.End -> {
-                            onlineContinuation = false; feedback(context.getString(R.string.toki_action_online_done)); refreshButtons()
+                            actions.finish(); feedback(context.getString(R.string.toki_action_online_done)); refreshButtons()
                         }
                         OfflineCommentStreamPlan.Step.Limit -> {
-                            onlineContinuation = false; preparing = false; refreshButtons()
+                            actions.finish(); refreshButtons()
                             feedback(context.getString(R.string.offline_comment_limit_reached))
                         }
                         OfflineCommentStreamPlan.Step.Idle -> Unit
@@ -550,20 +590,35 @@ internal object OfflineCommentsDialog {
             sheet.reload.setOnClickListener { load() }
             reloadForLimit = { load() }
             online.setOnClickListener {
-                if (onlineContinuation || preparing || mediaTasks > 0) {
-                    onlineContinuation = false; preparing = false; mediaEpoch++; translation.cancel(); cancelPage()
-                    feedback(context.getString(R.string.toki_action_stopped)); refreshButtons()
+                if (actions.running || fetching) {
+                    stopOnline()
                     return@setOnClickListener
                 }
-                onlineContinuation = true; preparing = true; translationOnly = false; attemptedTranslations.clear()
-                adapter.snapshot?.let { prepareMedia(it) }
-                if (adapter.snapshot == null) requestPage(0L) else {
-                    val snapshot = checkNotNull(adapter.snapshot)
-                    if (snapshot.hasMore || snapshot.replyCursors.isNotEmpty()) continueStream() else requestPage(0L)
-                    if (!fetching) translateLoaded()
+                if (!valid()) return@setOnClickListener
+                actions.beginOnline()
+                attemptedTranslations.clear()
+                val snapshot = adapter.snapshot
+                if (snapshot != null) prepareMedia(snapshot)
+                when {
+                    snapshot == null -> requestPage(0L)
+                    quotas(snapshot.account).rootCount(snapshot.rows) >= effectiveLimit(snapshot.account) -> {
+                        // Cached roots can still need translations and additional replies.
+                        actions.pageReady()
+                        refreshButtons()
+                        translateLoaded()
+                    }
+                    snapshot.hasMore || snapshot.replyCursors.isNotEmpty() -> continueStream()
+                    else -> requestPage(0L)
                 }
             }
-            nextPage.setOnClickListener { translationOnly = true; preparing = true; attemptedTranslations.clear(); feedback(context.getString(R.string.toki_action_translating), true); refreshButtons(); translateLoaded() }
+            nextPage.setOnClickListener {
+                if (actions.running || fetching || !valid()) return@setOnClickListener
+                actions.beginLocal()
+                attemptedTranslations.clear()
+                feedback(context.getString(R.string.toki_action_translating), true)
+                refreshButtons()
+                translateLoaded()
+            }
             main.post(checkAccount); load()
         } catch (error: Exception) { release(); throw error }
         return dialog

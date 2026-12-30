@@ -30,6 +30,13 @@ internal object SharePanelCleanupHook {
         }
     }
 
+    // An inherited setter may also run for unrelated adapters. When a concrete override
+    // calls super.setData, only the outermost setter receives the original, unfiltered list.
+    internal fun handlesSetter(owner: Any?, method: Method, actionBase: Class<*>, channelBase: Class<*>): Boolean {
+        if (owner == null || (!actionBase.isInstance(owner) && !channelBase.isInstance(owner))) return false
+        return owner.javaClass.getMethod("setData", List::class.java) == method
+    }
+
     fun init(module: XposedModule, loader: ClassLoader) {
         val actionBase = loader.loadClass("X.0GBx")
         val channelBase = loader.loadClass("X.0GDJ")
@@ -64,7 +71,9 @@ internal object SharePanelCleanupHook {
         }, render = { owner, values ->
             val base = if (actionBase.isInstance(owner)) actionBase else channelBase
             dataMethod(owner.javaClass, base).invoke(owner, values)
-        }, report = { HookRuntime.event(FEATURE, it) })
+        }, report = { HookRuntime.event(FEATURE, it) },
+            knownKeys = SharePanelItem.entries.flatMap { it.hostKeys }.toSet(),
+            discover = { key -> CleanupDiscovery.unknown(FEATURE, "share", key) })
         HookRuntime.onDispose(FEATURE) {
             fun restore() {
                 bindings.close()
@@ -80,6 +89,7 @@ internal object SharePanelCleanupHook {
             synchronized(methods) {
                 if (!methods.add(method)) return
                 module.trackHook(FEATURE, method, requiresConfiguration = false).intercept { chain ->
+                    if (!handlesSetter(chain.thisObject, method, actionBase, channelBase)) return@intercept chain.proceed()
                     val source = chain.args[0] as? List<*> ?: run {
                         val result = chain.proceed()
                         chain.thisObject?.let(bindings::forget)
@@ -123,7 +133,7 @@ internal object SharePanelCleanupHook {
             }
         }
         HookRuntime.subscribe(FEATURE) { snapshot ->
-            bindings.configure(SharePanelPolicy.hiddenKeys(snapshot))
+            bindings.configure(SharePanelPolicy.hiddenKeys(snapshot) + DiscoverySelection.keys("share", snapshot))
             if (snapshot != null) HookRuntime.appliedConfiguration(FEATURE, snapshot)
         }
         HookRuntime.dependent(FEATURE, RECIPIENTS)

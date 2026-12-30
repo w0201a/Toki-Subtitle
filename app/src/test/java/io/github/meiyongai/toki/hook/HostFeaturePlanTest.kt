@@ -112,7 +112,10 @@ class HostFeaturePlanTest {
 
     @Test fun platformAndDirectFeaturesNeverRequireDexAdaptation() {
         for (feature in HostFeaturePlan.platform + HostFeaturePlan.directHost) {
-            val key = ConfigSchema.featureSwitches.getValue(feature).first()
+            // The comment entry exercises standalone offline controls. Full offline
+            // playback additionally prepares adapted captions, checked separately below.
+            val key = if (feature == "OfflineVideoHook") OfflineVideoHook.KEY_ENTRY
+                else ConfigSchema.featureSwitches.getValue(feature).first()
             val plan = HostFeaturePlan(config(key to true))
             assertEquals(feature, setOf(feature), plan.features)
             assertFalse(feature, plan.requiresScan)
@@ -358,4 +361,29 @@ class HostFeaturePlanTest {
         }
     }
 
+
+    @Test fun offlineOriginalsInstallWithoutTurningOnTranslationOrStyle() {
+        val offline = ConfigSnapshot(mapOf(OfflineVideoHook.KEY to true))
+        val cold = HostFeaturePlan(offline)
+        val live = HostFeaturePlan(ConfigSnapshot(emptyMap()))
+        val hooks = setOf("OfflineVideoHook", "VideoTranslateHook")
+        assertTrue(cold.features.containsAll(hooks))
+        assertTrue(live.liveCandidates(offline).containsAll(hooks))
+        assertEquals(setOf("OfflineVideoHook"), cold.directHostFeatures)
+        assertEquals(setOf("VideoTranslateHook"), cold.adaptedFeatures)
+        assertTrue(HostFeaturePlan.liveSymbols(listOf("OfflineVideoHook")).isEmpty())
+        assertEquals(HostFeaturePlan.liveSymbols(listOf("VideoTranslateHook")), cold.symbols)
+        assertTrue(cold.requiresScan)
+        for (feature in hooks) assertTrue(live.admitLive(feature))
+        for (plan in listOf(cold, live)) {
+            val active = plan.apply(offline)
+            assertTrue(active.boolean(OfflineVideoHook.KEY))
+            assertFalse(active.boolean("subtitle_style_enabled"))
+            assertFalse(active.boolean("video_translate_enabled"))
+            plan.reject("VideoTranslateHook")
+            assertTrue(plan.apply(offline).boolean(OfflineVideoHook.KEY))
+        }
+        assertFalse("VideoTranslateHook" in HostFeaturePlan(ConfigSnapshot(
+            mapOf("offline_comment_button_enabled" to true))).features)
+    }
 }

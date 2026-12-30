@@ -61,9 +61,9 @@ internal object HostSymbols {
      * @return 是否已经存在与完整代码集合及规则一致的缓存。
      * Callers: TokiModule.onPackageReady。
      */
-    fun initialize(info: android.content.pm.ApplicationInfo, scanAllowed: Boolean, required: Set<HostSymbol>, onCorePrepared: () -> Unit = {}, onFailed: (Exception) -> Unit = {}, onPrepared: () -> Unit = {}): Boolean {
+    fun initialize(info: android.content.pm.ApplicationInfo, scanAllowed: Boolean, required: Set<HostSymbol>, manualToken: String? = null, onCorePrepared: () -> Unit = {}, onFailed: (Exception) -> Unit = {}, onPrepared: () -> Unit = {}): Boolean {
         try {
-            return prepare(info, scanAllowed, required, onCorePrepared, onFailed, onPrepared)
+            return prepare(info, scanAllowed, required, manualToken, onCorePrepared, onFailed, onPrepared)
         } catch (error: Exception) {
             // 同步准备位于框架生命周期内，记录可见状态后仍保留原始异常和严格契约。
             HookRuntime.failure("HostSymbols", error, "适配准备失败")
@@ -80,7 +80,7 @@ internal object HostSymbols {
      * @return 结果是否已可用于当前进程注册。
      * Callers: initialize。
      */
-    private fun prepare(info: android.content.pm.ApplicationInfo, scanAllowed: Boolean, required: Set<HostSymbol>, onCorePrepared: () -> Unit, onFailed: (Exception) -> Unit, onPrepared: () -> Unit): Boolean {
+    private fun prepare(info: android.content.pm.ApplicationInfo, scanAllowed: Boolean, required: Set<HostSymbol>, manualToken: String?, onCorePrepared: () -> Unit, onFailed: (Exception) -> Unit, onPrepared: () -> Unit): Boolean {
         require(required.isNotEmpty()) { "无需符号适配的会话不能启动扫描" }
         val paths = listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()
         val identity = HostDexIndex.identity(paths)
@@ -89,16 +89,17 @@ internal object HostSymbols {
         val cache = storageFile(java.io.File(info.dataDir))
         val previous = HostSymbolCache.read(cache)
         val oldRetryToken = previous.getProperty("cache.retryToken", "")
-        val request = io.github.meiyongai.toki.subtitle.provider.ConfigClient.effectiveSnapshotOrNull()
-            ?.string(io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.KEY)
-        val retryToken = io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.token(request, info.packageName.orEmpty(), oldRetryToken)
-        val retryRequested = io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.pending(request, info.packageName.orEmpty(), oldRetryToken)
+        // The main process claims one specific request. A later config update belongs to the next scan.
+        val retryToken = manualToken ?: oldRetryToken
+        val retryRequested = scanAllowed && retryToken != oldRetryToken
         val effectiveRequired = if (retryRequested) HostSymbol.entries.toSet() else required
         if (retryRequested) HookRuntime.event("TokiHostSymbols", "手动重新适配：选定宿主请求已命中；跳过旧缓存与内置适配，完整检索${effectiveRequired.size}项基础依赖及扩展")
         val local = if (retryRequested) java.util.Properties() else previous
         val bundled = if (retryRequested || HostScanPlan(local, rules, identity, INDEX_FORMAT, effectiveRequired).pending.isEmpty()) null
             else HostBundledProfiles.load(identity, rules)
-        val stored = bundled ?: local
+        val stored = bundled?.apply {
+            if (oldRetryToken.isNotEmpty()) setProperty("cache.retryToken", oldRetryToken)
+        } ?: local
         val plan = HostScanPlan(stored, rules, identity, INDEX_FORMAT, effectiveRequired)
         val needsExtensions = effectiveRequired.any { it in setOf(HostSymbol.CAPTION_CONSUMER, HostSymbol.COMMENT_TRANSLATION) }
         val extensionsReady = !needsExtensions || ExtensionSymbols.load(identity, checkNotNull(cache.parentFile), retryToken)
@@ -106,7 +107,7 @@ internal object HostSymbols {
             if (bundled != null && scanAllowed) HostSymbolCache.write(cache, bundled)
             resolved = if (stored.getProperty("cache.format") == INDEX_FORMAT && stored.getProperty("cache.key") == key) stored else {
                 plan.merge(java.util.Properties()).apply {
-                    for (field in listOf("cache.scanPid", "cache.createdAt", "cache.reason")) {
+                    for (field in listOf("cache.scanPid", "cache.createdAt", "cache.reason", "cache.retryToken")) {
                         stored.getProperty(field)?.let { setProperty(field, it) }
                     }
                     if (scanAllowed) HostSymbolCache.write(cache, this)
@@ -126,7 +127,10 @@ internal object HostSymbols {
         HookRuntime.adaptation(if (scanAllowed) "正在查找 ${targets.size} 项基础依赖${if (!extensionsReady) "及字幕扩展" else ""} · $identity" else "等待主进程扫描完成后重启")
         HookRuntime.state("HostSymbols", if (scanAllowed) "正在扫描" else "等待主进程准备")
         if (scanAllowed) {
-            HostScanController.session.begin(ScanWorkers.recommended())
+            val requestId = if (retryRequested)
+                io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.receiptId(info.packageName, retryToken)
+            else null
+            HostScanController.session.begin(ScanWorkers.recommended(), requestId)
             Thread({
                 try {
                     val scanned = if (targets.isEmpty()) java.util.Properties() else HostCoreScanner.scan(paths, selectedRules) { completed, total ->
@@ -219,15 +223,8 @@ internal object HostSymbols {
         return selected.joinToString("\n", postfix = "\n")
     }
 
-    /** Explicit retry can run even when every optional feature is currently disabled. */
-    internal fun pendingManualRequest(info: android.content.pm.ApplicationInfo): Boolean {
-        val request = io.github.meiyongai.toki.subtitle.provider.ConfigClient.effectiveSnapshotOrNull()
-            ?.string(io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.KEY)
-        val host = info.packageName.orEmpty()
-        if (!io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.requested(request, host)) return false
-        val previous = HostSymbolCache.read(storageFile(java.io.File(info.dataDir))).getProperty("cache.retryToken", "")
-        return io.github.meiyongai.toki.subtitle.provider.ManualHostAdaptation.pending(request, host, previous)
-    }
+    internal fun completedManualToken(info: android.content.pm.ApplicationInfo): String =
+        HostSymbolCache.read(storageFile(java.io.File(info.dataDir))).getProperty("cache.retryToken", "")
 
     /**
      * 并发安全地创建不参与备份、不会随宿主缓存清理的唯一目录，并返回结果文件位置。

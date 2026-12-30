@@ -73,6 +73,29 @@ class LayoutOpacityGateTest {
         assertEquals(1f, transition(child), 0.001f)
     }
 
+    @Test fun brightFollowCanOverrideAnInvisibleAvatarAndAllWritesRestore() {
+        val context = RuntimeEnvironment.getApplication()
+        val avatar = FrameLayout(context)
+        val icon = View(context)
+        val follow = View(context)
+        avatar.addView(icon); avatar.addView(follow)
+        val gate = LayoutOpacityGate()
+        val face = io.github.meiyongai.toki.subtitle.model.LayoutElement.AVATAR
+        val button = io.github.meiyongai.toki.subtitle.model.LayoutElement.FOLLOW
+        gate.configure(LayoutOpacityPlan(factors(.5f), mapOf(face to 0f, button to 1f)))
+        gate.bind(avatar, face.group, face)
+        gate.bind(follow, button.group, button)
+        assertEquals(1f, transition(avatar))
+        assertEquals(0f, transition(icon))
+        assertEquals(1f, transition(follow))
+        gate.setter.invoke(icon, gate.alpha(icon, .65f))
+        gate.bind(follow, null)
+        assertEquals(.65f, transition(icon))
+        assertEquals(0f, transition(avatar))
+        gate.close()
+        assertEquals(1f, transition(avatar))
+    }
+
     /** 单独调节透明度也能安装布局功能；非法配置不得进入运行时。无参数、无返回。Callers: JUnit。 */
     @Test fun opacityAloneActivatesLayoutAndValidatesRange() {
         for (group in LayoutGroup.entries) {
@@ -87,5 +110,29 @@ class LayoutOpacityGateTest {
                 }
             }
         }
+    }
+
+    @Test fun attachedComponentFadesThenRevealsAndReturnsNativeAlphaOnClose() {
+        val owner = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).setup().visible()
+        val view = View(owner.get())
+        owner.get().setContentView(view)
+        val clock = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        clock.idleFor(java.time.Duration.ofMillis(32))
+        val item = io.github.meiyongai.toki.subtitle.model.LayoutElement.TOP_SEARCH
+        val gate = LayoutOpacityGate()
+        gate.bind(view, item.group, item)
+        gate.configure(LayoutOpacityPlan(items = mapOf(item to .2f), fadeSeconds = mapOf(item to 2)))
+        assertEquals(1f,transition(view),.001f)
+        clock.idleFor(java.time.Duration.ofMillis(1000))
+        assertEquals(.6f,transition(view),.035f)
+        gate.bind(view, item.group, item)
+        clock.idleFor(java.time.Duration.ofMillis(1100))
+        assertEquals(.2f,transition(view),.001f)
+        gate.reveal(view.rootView)
+        assertEquals(1f,transition(view),.001f)
+        gate.close()
+        clock.idleFor(java.time.Duration.ofSeconds(3))
+        assertEquals(1f,transition(view),.001f)
+        owner.pause().stop().destroy()
     }
 }

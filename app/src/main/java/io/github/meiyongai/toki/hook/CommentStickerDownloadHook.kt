@@ -30,6 +30,13 @@ internal object CommentStickerDownloadHook {
     private val inFlight = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val dialogs = java.util.WeakHashMap<Activity, AlertDialog>()
 
+    internal fun menuActions(translate: Boolean) = buildList {
+        add(R.string.sticker_download)
+        add(R.string.sticker_export)
+        if (translate) add(R.string.manual_comment_translate)
+        add(R.string.sticker_more)
+    }
+
     internal fun isStickerComment(comment: Any): Boolean = try {
         comment.javaClass.getMethod("getStickerStruct").invoke(comment) != null
     } catch (_: ReflectiveOperationException) { false }
@@ -41,7 +48,10 @@ internal object CommentStickerDownloadHook {
         private val static = sticker.returnType.getMethod("getStaticUrl")
         private val id = sticker.returnType.getMethod("getId")
         private val sizes = listOf("highResolutionUrl", "midResolutionUrl", "lowResolutionUrl")
-            .map { animated.returnType.getDeclaredField(it).apply { isAccessible = true } }
+            .mapNotNull { name ->
+                try { animated.returnType.getDeclaredField(name).apply { isAccessible = true } }
+                catch (_: NoSuchFieldException) { null }
+            }.also { check(it.isNotEmpty()) }
         private val urls = sizes.first().type.getMethod("getUrlList")
         init { check(animated.returnType == static.returnType && sizes.all { it.type == sizes.first().type }) }
         data class Asset(val id: String, val animatedUrls: List<String>, val staticUrls: List<String>) {
@@ -196,11 +206,17 @@ internal object CommentStickerDownloadHook {
                     .setItems(labels) { _, index -> selected(sources[index]) }
                     .setNegativeButton(context.getString(R.string.common_cancel), null).create())
             }
+            val translate = comment?.let { ManualCommentTranslateHook.mixedAction(it, activity, ::nativeMenu) }
+            val entries = menuActions(translate != null)
             showDialog(TokiDialogs.builder(context)
                 .setTitle(context.getString(R.string.sticker_menu_title))
-                .setItems(arrayOf(context.getString(R.string.sticker_download), context.getString(R.string.sticker_export),
-                    context.getString(R.string.sticker_more))) { _, index ->
-                    when (index) { 0 -> chooseSource(true); 1 -> chooseSource(false); else -> nativeMenu() }
+                .setItems(entries.map { context.getString(it) }.toTypedArray()) { _, index ->
+                    when (entries[index]) {
+                        R.string.sticker_download -> chooseSource(true)
+                        R.string.sticker_export -> chooseSource(false)
+                        R.string.manual_comment_translate -> translate?.invoke()
+                        else -> nativeMenu()
+                    }
                 }.create())
             null
         }
@@ -233,14 +249,6 @@ internal object CommentStickerDownloadHook {
     private fun save(context: Context, loader: ClassLoader, id: String, candidates: List<String>, path: String,
         mode: StickerExportMode, operation: OperationJournal.Run, active: () -> Boolean) {
         check(active() && !Thread.currentThread().isInterrupted)
-        if (mode.animated) {
-            operation.stage(OperationJournal.Step.CODE_CHECK)
-            try { HostAnimatedStickerDecoder.requireInspectedCode(context) }
-            catch (error: Exception) {
-                operation.finish(OperationJournal.Result.UNAVAILABLE, OperationJournal.Reason.CODE_MISMATCH, error.javaClass.simpleName)
-                throw error
-            }
-        }
         var exported: StickerImageExporter.Result? = null
         var lastFailure: Exception? = null
         for (location in candidates) {
@@ -264,7 +272,6 @@ internal object CommentStickerDownloadHook {
         mode: StickerExportMode, operation: OperationJournal.Run, active: () -> Boolean) {
         check(active())
         val exported = if (mode.animated) {
-            HostAnimatedStickerDecoder.requireInspectedCode(context)
             AnimatedStickerExporter.convert(context, loader, source, mode, active, operation)
         } else StickerImageExporter.convert(source, mode)
         publish(context, id, path, exported, operation, active)
@@ -284,11 +291,17 @@ internal object CommentStickerDownloadHook {
         operation.stage(OperationJournal.Step.PUBLISH, mapOf("outputBytes" to bytes.size.toLong()))
         val resolver = context.contentResolver
         val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
-        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Cannot write image")
-        check(active() && !Thread.currentThread().isInterrupted)
-        if (Build.VERSION.SDK_INT >= 29) check(resolver.update(uri, ContentValues().apply {
-            put(MediaStore.Images.Media.IS_PENDING, 0)
-        }, null, null) > 0)
+        var published = false
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Cannot write image")
+            check(active() && !Thread.currentThread().isInterrupted)
+            if (Build.VERSION.SDK_INT >= 29) check(resolver.update(uri, ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }, null, null) > 0)
+            published = true
+        } finally {
+            if (!published) resolver.delete(uri, null, null)
+        }
     }
 
 }

@@ -20,12 +20,15 @@ internal class HdrSelectionContract(loader: ClassLoader) {
     private val video = request.getDeclaredField("LIZ").apply {
         check(type == model && !Modifier.isStatic(modifiers)); isAccessible = true
     }
-    private val rates = model.getMethod("getBitRate").apply { check(List::class.java.isAssignableFrom(returnType)) }
+    val rates = model.getMethod("getBitRate").apply {
+        check(returnType == List::class.java && !Modifier.isStatic(modifiers))
+    }
+    fun source(value: Any?): Any? = if (request.isInstance(value)) video.get(value) else null
+    fun hdrType(entry: Any?): Int? = if (bitrate.isInstance(entry)) hdr.invoke(entry) as Int else null
     private val hdr = bitrate.getMethod("getHdrType").apply { check(returnType == Int::class.javaPrimitiveType) }
     data class Counts(val sdr: Int, val hdr: Int, val unknown: Int)
     fun counts(value: Any?): Counts {
-        if (value == null || !request.isInstance(value)) return Counts(0, 0, 0)
-        val source = video.get(value) ?: return Counts(0, 0, 0)
+        val source = source(value) ?: return Counts(0, 0, 0)
         val list = rates.invoke(source) as? List<*> ?: return Counts(0, 0, 0)
         var sdr = 0; var high = 0; var unknown = 0
         for (entry in list) {
@@ -36,7 +39,34 @@ internal class HdrSelectionContract(loader: ClassLoader) {
         return Counts(sdr, high, unknown)
     }
 
+    fun dashRates() = model.getDeclaredMethod("getDashBitRate").apply {
+        check(returnType == List::class.java && !Modifier.isStatic(modifiers))
+        isAccessible = true
+    }
+
+    fun dashSelectors(loader: ClassLoader): List<java.lang.reflect.Method> {
+        val flag = Boolean::class.javaPrimitiveType!!
+        val number = Int::class.javaPrimitiveType!!
+        val callback = loader.loadClass("X.0IAj")
+        fun selector(type: String, name: String, result: String, vararg params: Class<*>) =
+            loader.loadClass(type).getDeclaredMethod(name, model, *params).apply {
+                check(!Modifier.isStatic(modifiers) && !Modifier.isAbstract(modifiers) && returnType.name == result)
+                isAccessible = true
+            }
+        return listOf("X.0AHj", "X.1V2E", "X.1V2F").map {
+            selector(it, "getProperBitrateForDash", "X.0IAn", callback, flag, number)
+        } + listOf("X.0AHz" to "LIZLLL", "X.1V2C" to "LIZJ", "X.1V2D" to "LIZJ").map { (type, method) ->
+            selector(type, method, "X.0AxW", flag, number, flag)
+        }
+    }
+
     companion object {
+        private val dashCode = mapOf(
+            "classes6.dex" to "98b4a71a732ac816310537df8e3642839213ca0f5c4806972159e48dfedc2688",
+            "classes44.dex" to "9d73e5e72947ca9f41f848b50291a5d6e2f83d7a114e5526aaa9f2d180bb2206")
+        fun verifyDash(context: Context): Boolean = verifyPaths(listOf(context.applicationInfo.sourceDir) +
+            context.applicationInfo.splitSourceDirs.orEmpty(), dashCode)
+
         private val expected = mapOf(
             "classes2.dex" to "ae46f96919190b1a2d99757ef2b72fd32bcfafc016ce7ff06f1101784dbb5dd1",
             "classes4.dex" to "2757ca393a37b513c91d4cbea971b9933e6bee17985a6cbb4d9f31c9b2f60c10")

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">Novi elementi sučelja</string>
+    <string name="discovery_hint">Elementi koji nisu na ugrađenom popisu prikazuju se ovdje kad ih TikTok učita.</string>
+    <string name="discovery_counts">Novi %1$d · Ukupno %2$d · Skriveni %3$d</string>
+    <string name="discovery_new">Novo</string>
+    <string name="discovery_mark_seen">Označi rezultate kao pregledane</string>
+    <string name="discovery_profile">Profil</string>
+    <string name="discovery_side">Bočna traka videozapisa</string>
+    <string name="discovery_custom">Skriveno i prilagođenim pravilima dijeljenja</string>
+</resources>

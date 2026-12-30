@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="discovery_title">New interface items</string>
+    <string name="discovery_hint">Enable detection, then open the relevant pages in TikTok and refresh here. Unlisted items keep their normal behavior. The first profile menu is the baseline.</string>
+    <string name="discovery_counts">New %1$d · Total %2$d · Hidden %3$d</string>
+    <string name="discovery_new">New</string>
+    <string name="discovery_mark_seen">Mark results as seen</string>
+    <string name="discovery_profile">Profile</string>
+    <string name="discovery_side">Video sidebar</string>
+    <string name="discovery_custom">Also hidden by custom share rules</string>
+    <string name="discovery_toolbar">Toolbar</string>
+</resources>

@@ -8,7 +8,7 @@ internal object TemplateAnchorPolicy {
     val controls = setOf(LayoutElement.ANCHOR_EFFECT, LayoutElement.ANCHOR_CAPCUT, LayoutElement.ANCHOR_AI,
         LayoutElement.ANCHOR_PHOTO, LayoutElement.ANCHOR_OTHER_TEMPLATE)
     fun element(code: Int): LayoutElement? = when (code) {
-        28, -28, 64, 120 -> LayoutElement.ANCHOR_EFFECT
+        28, -28, 64, 106, 120 -> LayoutElement.ANCHOR_EFFECT
         54, 110 -> LayoutElement.ANCHOR_CAPCUT
         111 -> LayoutElement.ANCHOR_AI
         31, 87 -> LayoutElement.ANCHOR_PHOTO

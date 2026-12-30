@@ -8,7 +8,8 @@ import java.io.File
 /** Durable per-account/video companion pages in no-backup storage, not an evictable LRU/cacheDir. */
 internal object OfflineCommentArchive {
     data class Counts(val comments: Int, val replies: Int, val media: Int)
-    data class Window(val snapshot: OfflineCommentData.Snapshot, val offset: Int, val next: Int?, val stored: Counts? = null)
+    data class Window(val snapshot: OfflineCommentData.Snapshot, val offset: Int, val next: Int?, val stored: Counts? = null,
+        val hasFirstPage: Boolean = false)
     private val listeners = java.util.concurrent.CopyOnWriteArraySet<(String, String) -> Unit>()
     fun observe(listener: (String, String) -> Unit): AutoCloseable { listeners += listener; return AutoCloseable { listeners -= listener } }
     private fun changed(account: String, video: String) { listeners.forEach { try { it(account, video) } catch (_: Exception) { } } }
@@ -189,7 +190,11 @@ internal object OfflineCommentArchive {
         // Deduplicate before consuming a thread's quota. Embedded replies and overlapping server
         // pages refer to the same ids and must not steal slots from later unique replies.
         val admitted = quotas.select(all).filter { it.parentId.isNotBlank() }.associateByTo(linkedMapOf()) { it.id }
+        // Pages are grouped by root. Count embedded descendants once and
+        // update the quota only for a new reply, including nested replies.
+        val initial = quotas.indexReplies(roots.values + admitted.values)
         for ((root, names) in groups.filterKeys { it.isNotBlank() }) {
+            var used = initial.threadCount(root)
             for (name in names) {
                 val page = normalizeReplyPage(read(name), root)
                 page.rows.forEach(::count)
@@ -197,9 +202,9 @@ internal object OfflineCommentArchive {
                 cursors[root] = OfflineCommentData.ReplyCursor(page.nextCursor, page.hasMore)
                 for (row in page.rows) {
                     if (row.id in admitted) continue
-                    val current = roots.values + admitted.values
-                    if (!quotas.acceptsReplies(current.toList(), root)) continue
+                    if (admitted.size >= quotas.replies || used >= quotas.perThread) break
                     admitted[row.id] = row
+                    used++
                 }
             }
         }
@@ -208,7 +213,8 @@ internal object OfflineCommentArchive {
         return Window(base.copy(rows = selected, total = manifest.optLong("total", base.total),
             capturedAt = manifest.optLong("updated"), hasMore = last?.hasMore == true, nextCursor = last?.nextCursor,
             replyCursors = cursors, truncated = manifest.optString("state") != "complete" || manifest.optBoolean("limited")), 0, null,
-            Counts(storedRoots.size, storedReplies.size, storedMedia.size))
+            Counts(storedRoots.size, storedReplies.size, storedMedia.size),
+            hasFirstPage = pageKey(account, 0L, "") in groups[""].orEmpty())
     }
     data class TranslationWork(val page: OfflineCommentData.Snapshot, val row: OfflineCommentData.Row)
     @Synchronized fun selectedRows(context: Context, account: String, video: String, limit: Int = 2500, quotas: OfflineCommentBudget.Quotas? = null): List<OfflineCommentData.Row> {
@@ -222,10 +228,12 @@ internal object OfflineCommentArchive {
         return result.take(limit)
     }
     data class Page(val cursor: Long, val root: String)
-    @Synchronized fun metadataPage(context: Context, account: String, video: String, limit: Int, refreshMissing: Boolean = false, quotas: OfflineCommentBudget.Quotas? = null): Page? {
-        val missing = selectedRows(context, account, video, limit, quotas).filter { !it.mediaKnown || refreshMissing && it.media.any { asset -> OfflineCommentMediaStore.file(context, account, video, asset) == null } }.mapTo(hashSetOf()) { it.id }
+    @Synchronized fun metadataPage(context: Context, account: String, video: String, limit: Int, refreshMissing: Boolean = false,
+        quotas: OfflineCommentBudget.Quotas? = null, selected: List<OfflineCommentData.Row> = selectedRows(context, account, video, limit, quotas)): Page? {
+        val missing = selected.filter { !it.mediaKnown || refreshMissing && it.media.any { asset -> OfflineCommentMediaStore.file(context, account, video, asset) == null } }.mapTo(hashSetOf()) { it.id }
         val dir = folder(context, account, video); val pages = index(dir).getJSONObject("pages")
-        val admittedRoots = selectedRows(context, account, video, limit, quotas).filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id }
+        if (missing.isEmpty() && pages.keys().asSequence().all { pages.getJSONObject(it).optInt("replyTotalsVersion") == 1 }) return null
+        val admittedRoots = selected.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id }
         for (name in pages.keys()) {
             val page = CommentSnapshotCodec.decode(AtomicFile(File(dir, "$name.bin")).openRead().use { it.readBytes() })
             val metadata = pages.getJSONObject(name)
@@ -234,12 +242,21 @@ internal object OfflineCommentArchive {
         }
         return null
     }
+    /** Null means no root archive. An empty selection can finish only if page zero is durable. */
+    @Synchronized fun translationBatch(context: Context, account: String, video: String, target: String,
+        quotas: OfflineCommentBudget.Quotas): OfflineCommentData.Snapshot? {
+        val snapshot = scoped(context, account, video, quotas)?.snapshot ?: return null
+        val batch = OfflineCommentTranslationBatch
+        return snapshot.copy(rows = batch.pending(snapshot.rows, target, batch.SIZE))
+    }
+
     @Synchronized fun nextTranslation(context: Context, account: String, video: String, target: String, limit: Int = 2500, quotas: OfflineCommentBudget.Quotas? = null): TranslationWork? {
-        val rows = selectedRows(context, account, video, limit, quotas)
-        val row = rows.firstOrNull { it.source.isNotBlank() && (it.sourceTruncated || it.translation.isNullOrBlank() ||
-            CommentTranslationKey.normalizedTarget(it.language) != target) } ?: return null
-        val first = window(context, account, video, 0, limit) ?: return null
-        return TranslationWork(first.snapshot.copy(rows = listOf(row)), row)
+        val scopedPage = quotas?.let { translationBatch(context, account, video, target, it) ?: return null }
+        val row = if (scopedPage != null) scopedPage.rows.firstOrNull()
+            else OfflineCommentTranslationBatch.pending(selectedRows(context, account, video, limit), target, 1).firstOrNull()
+        if (row == null) return null
+        val first = scopedPage ?: window(context, account, video, 0, limit)?.snapshot ?: return null
+        return TranslationWork(first.copy(rows = listOf(row)), row)
     }
     @Synchronized fun translationsReady(context: Context, account: String, video: String, target: String, limit: Int = 2500, quotas: OfflineCommentBudget.Quotas? = null): Boolean {
         if (page(context, account, video, 0L) == null) return false
@@ -250,6 +267,25 @@ internal object OfflineCommentArchive {
         manifest.put("cacheLimit", limit).put("limited", limited)
         write(File(dir, "index.json"), manifest.toString().toByteArray(Charsets.UTF_8))
     }
+    // One selection supplies a short, bounded turn. Never hold the archive lock during
+    // media checks or transfers. Multiple rows may share the same sticker.
+    internal fun missingMedia(rows: List<OfflineCommentData.Row>, maximum: Int,
+        cached: (OfflineCommentData.Media) -> Boolean): List<OfflineCommentData.Media> {
+        require(maximum in 1..4)
+        // A later variant can be missing even when the first occurrence is cached.
+        // Schedule an id only once and keep its original download order.
+        return rows.asSequence().flatMap { it.media.asSequence() }.distinct()
+            .filterNot(cached).distinctBy { it.id }.take(maximum).toList()
+    }
+
+    data class MediaTurn(val assets: List<OfflineCommentData.Media>, val ready: Boolean)
+
+    internal fun mediaTurn(window: Window?, maximum: Int, cached: (OfflineCommentData.Media) -> Boolean): MediaTurn {
+        val rows = window?.snapshot?.rows.orEmpty()
+        val missing = missingMedia(rows, maximum, cached)
+        return MediaTurn(missing, missing.isEmpty() && window?.hasFirstPage == true && rows.all { it.mediaKnown })
+    }
+
     @Synchronized fun nextMedia(context: Context, account: String, video: String, limit: Int, quotas: OfflineCommentBudget.Quotas? = null): OfflineCommentData.Media? =
         selectedRows(context, account, video, limit, quotas).asSequence().flatMap { it.media.asSequence() }
             .firstOrNull { OfflineCommentMediaStore.file(context, account, video, it) == null }
@@ -258,29 +294,64 @@ internal object OfflineCommentArchive {
             row.mediaKnown && row.media.all { OfflineCommentMediaStore.file(context, account, video, it) != null }
         }
     /** Background completion may only update rows that still exist with the same source. It never creates a guessed page. */
-    @Synchronized fun commitTranslation(context: Context, account: String, video: String, row: OfflineCommentData.Row,
-        target: String, translated: String, active: () -> Boolean): Boolean {
-        require(!row.sourceTruncated && translated.isNotBlank() && translated.length <= 80000)
+    fun commitTranslation(context: Context, account: String, video: String, row: OfflineCommentData.Row,
+        target: String, translated: String, active: () -> Boolean): Boolean =
+        commitTranslations(context, account, video, listOf(row.copy(translation = translated, language = target)), active)
+
+    /** Re-read the latest pages once per batch, including overlaps added while awaiting the host.
+     * Never swap in the old selection: it may have stale replies, media or edited source text. */
+    @Synchronized fun commitTranslations(context: Context, account: String, video: String,
+        results: List<OfflineCommentData.Row>, active: () -> Boolean): Boolean {
+        require(results.size in 1..OfflineCommentTranslationBatch.SIZE)
+        require(results.all { !it.sourceTruncated && !it.translation.isNullOrBlank() && it.translation.length <= 80000 &&
+            it.language == results.first().language })
+        val byId = results.associateBy { it.id }
+        require(byId.size == results.size)
         if (!active()) return false
-        val dir = folder(context, account, video); val pages = index(dir).getJSONObject("pages"); var updated = false
-        for (name in pages.keys()) {
-            val file = File(dir, "$name.bin")
-            val old = CommentSnapshotCodec.decode(AtomicFile(file).openRead().use { it.readBytes() })
-            require(old.account == account && old.video == video)
-            if (old.rows.any { it.id == row.id && it.source == row.source }) {
-                if (!active()) return false
-                write(file, CommentSnapshotCodec.encode(old.copy(rows = old.rows.map {
-                    if (it.id == row.id && it.source == row.source) it.copy(translation = translated, language = target) else it
-                })))
-                updated = true
+        val dir = folder(context, account, video)
+        val pages = index(dir).getJSONObject("pages")
+        val matched = hashSetOf<String>()
+        var changedPages = false
+        try {
+            for (name in pages.keys()) {
+                val file = File(dir, "$name.bin")
+                val old = CommentSnapshotCodec.decode(AtomicFile(file).openRead().use { it.readBytes() })
+                require(old.account == account && old.video == video)
+                var dirty = false
+                val rows = old.rows.map { row ->
+                    val result = byId[row.id]
+                    if (result == null || row.sourceTruncated || result.source != row.source) return@map row
+                    matched.add(row.id)
+                    if (row.language == result.language && row.translation == result.translation) return@map row
+                    dirty = true
+                    row.copy(translation = result.translation, language = result.language)
+                }
+                if (dirty) {
+                    val bytes = CommentSnapshotCodec.encode(old.copy(rows = rows))
+                    if (!active()) return false
+                    write(file, bytes)
+                    changedPages = true
+                }
             }
+        } finally {
+            if (changedPages) changed(account, video)
         }
-        if (updated) changed(account, video)
-        return updated
+        return matched.size == results.size
     }
-    @Synchronized fun status(context: Context, account:String, video:String, state:String, detail:String="") {
+    // Publish the quota and state together. This replaces two consecutive syncs plus
+    // two full manifest reads, preserving atomic replacement and on-disk readback.
+    @Synchronized fun sourceStatus(context: Context, account: String, video: String,
+        limit: Int, limited: Boolean, state: String) =
+        writeStatus(context, account, video, state, "", limit, limited)
+
+    @Synchronized fun status(context: Context, account:String, video:String, state:String, detail:String="") =
+        writeStatus(context, account, video, state, detail, null, false)
+
+    private fun writeStatus(context: Context, account: String, video: String, state: String,
+        detail: String, limit: Int?, limited: Boolean) {
         require(state in setOf("pending","fetching","translating","partial","complete","failed"))
         val dir=folder(context,account,video);check(dir.isDirectory||dir.mkdirs());val m=index(dir)
+        if (limit != null) m.put("cacheLimit", limit).put("limited", limited)
         m.put("account",account).put("video",video).put("state",state).put("detail",detail.take(160)).put("updated",System.currentTimeMillis())
         write(File(dir,"index.json"),m.toString().toByteArray(Charsets.UTF_8))
         changed(account, video)
