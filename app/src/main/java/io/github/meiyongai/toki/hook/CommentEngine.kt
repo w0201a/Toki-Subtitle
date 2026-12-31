@@ -47,6 +47,7 @@ internal object CommentEngine {
         runtime.configure()
     }
     fun offer(model:Any) { engine?.offer(model) }
+    fun rescan() { engine?.backfill?.request() }
     fun statusSnapshot():Bundle?=engine?.status?.get()?.let(::Bundle)
     fun submitCommand(account:String,video:String,command:CommentRepository.Command) {
         val runtime=checkNotNull(engine){"Comment engine not loaded"}
@@ -92,17 +93,29 @@ internal object CommentEngine {
         val closed=AtomicBoolean(false)
         val status=AtomicReference<Bundle?>()
         private var signature=""
+        private var scanEnabled=false
         private val verified=AtomicBoolean(false)
+        val backfill = OfflineCommentBackfill(main, index, { verified.get() && !closed.get() },
+            OfflineCommentBackfill.library(loader), { id.invoke(it) as? String },
+            { model ->
+                register(model)
+                if (++registered % OfflineCommentWorkPlan.BATCH_SIZE == 0) { publish(); wake() }
+            }, ::publish, ::wake)
+        private var registered = 0
         private val tick=Runnable{wake()}
         private var wakeAt=Long.MAX_VALUE
         private val migratedAccounts=mutableSetOf<String>()
         private val cm=app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         private val connection=object:ConnectivityManager.NetworkCallback(){
+            private var validated: Network? = null
             override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
                 refreshStatus()
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) main.post { wake() }
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                    if (validated != network) { validated = network; backfill.request() }
+                    main.post { wake() }
+                } else if (validated == network) validated = null
             }
-            override fun onLost(network: Network) { refreshStatus() }
+            override fun onLost(network: Network) { if (validated == network) validated = null; refreshStatus() }
         }
         init { try { cm.registerDefaultNetworkCallback(connection) } catch(_:Exception) {} }
         private val subscriptions=mutableListOf<AutoCloseable>()
@@ -119,7 +132,7 @@ internal object CommentEngine {
         }
         fun offer(model:Any) {
             if(closed.get()||!backgroundAllowed())return
-            index.execute { if(!closed.get()) { try { register(model) } catch(e:Exception){HookRuntime.event(OWNER,"registration ${e.javaClass.simpleName}")};wake() } }
+            index.execute { if(!closed.get() && backgroundAllowed()) { try { register(model); publish() } catch(e:Exception){HookRuntime.event(OWNER,"registration ${e.javaClass.simpleName}")};wake() } }
         }
         fun configure() {
             if(closed.get())return
@@ -135,15 +148,15 @@ internal object CommentEngine {
                         signature=next
                         repo.videos(a).forEach { v->repo.register(a,v,"",OfflineCommentLimitOverrides.quotas(app,a,v),language,enrollForCache=false) }
                     }
-                    if(backgroundAllowed()&&ConfigClient.getBoolean(OfflineCommentDownloadHook.BACKFILL)) {
-                        val method=loader.loadClass("X.0A6x").getDeclaredMethod("LJIJI").apply{isAccessible=true}
-                        (method.invoke(null) as? List<*>)?.filterNotNull()?.forEach { model->register(model) }
-                    }
+                    val scan = OfflineCommentBackfill.allow()
+                    if (!scan) backfill.cancel()
+                    else if (!scanEnabled) backfill.request()
+                    scanEnabled = scan
                 }catch(e:Exception){HookRuntime.event(OWNER,"configure ${e.javaClass.simpleName}")}
                 publish();wake()
             }
         }
-        fun suspendAccount() { try { repo.suspendAccount(reader.account(app));refreshStatus() }catch(_:Exception){} }
+        fun suspendAccount() { backfill.cancel(); try { repo.suspendAccount(reader.account(app));refreshStatus() }catch(_:Exception){} }
         fun refreshStatus() {
             if (!closed.get()) try { index.execute { publish() } }
             catch (_: java.util.concurrent.RejectedExecutionException) { /* Disposed. */ }
@@ -248,6 +261,10 @@ internal object CommentEngine {
                 val access = CommentNetworkAccess.current()
                 val counts = repo.progressCounts(reader.account(app), access)
                 status.set(Bundle().apply {
+                    backfill.report(this)
+                    putBoolean("cacheEnabled",backgroundAllowed())
+                    putInt("sourceParallelism",concurrency.limit(CommentRepository.Lane.SOURCE))
+                    putInt("mediaParallelism",concurrency.limit(CommentRepository.Lane.MEDIA))
                     putInt("batchSize",5)
                     putInt("translationParallelism",concurrency.limit(CommentRepository.Lane.TRANSLATION))
                     putInt("translationInFlight",concurrency.active(CommentRepository.Lane.TRANSLATION))
@@ -258,10 +275,17 @@ internal object CommentEngine {
                     putLong("updated",System.currentTimeMillis());putString("storage","sqlite-v3")
                     putInt("commentLimit",OfflineCommentPreferences.limit(ConfigClient.getString(OfflineCommentPreferences.LIMIT)))
                 })
-            }catch(_:Exception){}
+            }catch(_:Exception){
+                status.set(Bundle().apply {
+                    putString("storage","sqlite-v3")
+                    putBoolean("readFailed",true)
+                    putBoolean("verified",verified.get())
+                    backfill.report(this)
+                })
+            }
         }
         override fun close() {
-            closed.set(true);main.removeCallbacks(tick);subscriptions.forEach{it.close()}
+            closed.set(true);backfill.close();main.removeCallbacks(tick);subscriptions.forEach{it.close()}
             try { cm.unregisterNetworkCallback(connection) } catch(_:Exception){}
             workers.values.forEach{it.shutdownNow()};readers.shutdownNow();index.shutdownNow()
             // Shared repository remains readable by a still-open cache-only viewer.

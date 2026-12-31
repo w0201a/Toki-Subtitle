@@ -16,6 +16,8 @@
 - [SHA256SUMS-2.1.16-debug.txt](SHA256SUMS-2.1.16-debug.txt)
 - [SHA256SUMS-2.1.17-debug.txt](SHA256SUMS-2.1.17-debug.txt)
 - [SHA256SUMS-2.1.23.txt](SHA256SUMS-2.1.23.txt)
+- [RELEASE_NOTES_2.1.66.md](RELEASE_NOTES_2.1.66.md)
+- [SHA256SUMS-2.1.66.txt](SHA256SUMS-2.1.66.txt)
 
 ## 维护与使用
 

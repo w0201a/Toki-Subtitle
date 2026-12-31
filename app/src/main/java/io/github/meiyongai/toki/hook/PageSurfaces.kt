@@ -266,6 +266,9 @@ internal class PageSurfaces(private val bindings: PageCleanupBindings) : AutoClo
                     if (name == "ux_" && (discover || PageCleanupItem.SEARCH_TRENDS in enabled)) {
                         SearchTrendPanel.target(view, ::id)?.let { accept(it, PageCleanupItem.SEARCH_TRENDS) }
                     }
+                    if (name == "ve8" && (discover || PageCleanupItem.SEARCH_SUGGESTIONS in enabled)) {
+                        SearchTrendPanel.suggestionCard(view, ::id)?.let { accept(it, PageCleanupItem.SEARCH_SUGGESTIONS) }
+                    }
                     slots[view] = 0
                 } else if (name == null || name == "js6") {
                     val depth = (view.parent as? View)?.let { slots[it] }

@@ -6,7 +6,9 @@
     <string name="home_log_diagnostics">日志与诊断</string>
     <string name="home_log_recording">正在采集日志</string>
     <string name="app_update_manual">"手动检查更新"</string>
-    <string name="app_update_policy">"首次打开检查一次，此后每月最多自动检查一次（在打开 Toki 时进行）。每个新版本只提示一次，无更新不提醒。"</string>
+    <string name="app_update_policy">"每次打开 Toki 或 TikTok 都会检查正式版更新。关闭提示后，下次打开仍会提醒。选择“本次更新不再提醒”只跳过该版本，仍可手动检查。"</string>
+    <string name="app_update_ignore">"本次更新不再提醒"</string>
+    <string name="app_update_ignore_failed">"未能保存提醒设置，请重试。"</string>
     <string name="app_update_checking">"正在检查更新…"</string>
     <string name="app_update_latest">"当前已是可用的最新正式版本。"</string>
     <string name="app_update_failed">"检查失败，可稍后手动重试。"</string>
@@ -15,5 +17,5 @@
     <string name="app_update_notes_empty">"此版本未提供详细更新说明。"</string>
     <string name="app_update_open">"查看更新并下载"</string>
     <string name="app_update_current_notes">"本版更新说明"</string>
-    <string name="app_update_current_body">"新增：启动 TikTok 无需授权，授权 Shizuku（ADB）后可结束或重启 TikTok。每月一次的更新检查、同版本仅提示一次、手动检查及新版功能／修复说明。\n修复：Toki 本体进程重建后的框架连接恢复、配置发布确认；字幕空展开帧后的观察恢复；评论读取改用索引，减少重复扫描。\n已知限制：模块功能需要 Root 和 LSPosed。框架已连接或 ADB 已授权，均不能证明模块已注入。免 Root 注入仍未验证，尚未实测所有 TikTok 版本和功能。"</string>
+    <string name="app_update_current_body">"新增视频响度平衡、离线评论进度、下载目录选择和六个命名模板。改进折叠评论翻译和视频选流。每次打开 Toki 或 TikTok 都会检查更新，可单独跳过本次提醒。重新打开 TikTok 后加载新版模块。"</string>
 </resources>

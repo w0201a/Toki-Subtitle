@@ -99,7 +99,7 @@ object CommentTranslateHook {
             override fun video(cell: Any): String? = cells?.video(cell)
             override fun read(model: Any): CommentTranslationSession.Content? {
                 if (!comment.isInstance(model)) return null
-                return CommentTranslationSession.Content(id.invoke(model) as? String ?: return null,
+                return CommentTranslationSession.Content(id.invoke(model) as? String ?: "",
                     videoId.invoke(model) as? String ?: "",
                     OfflineCommentData.original(original.invoke(model) as? String, text.invoke(model) as? String))
             }

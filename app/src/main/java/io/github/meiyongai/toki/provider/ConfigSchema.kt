@@ -54,9 +54,10 @@ object ConfigSchema {
         "ImmersiveFullScreenHook" to listOf("immersive_full_screen"),
         "LiveSwipeLockHook" to listOf("live_swipe_lock_enabled"),
         "HdrPlaybackHook" to listOf("hdr_playback_disabled"),
+        "VideoLoudnessHook" to listOf("video_loudness_enabled"),
         "HoldSpeedGestureHook" to listOf("hold_speed_down_lock_enabled"),
         "AutoScrollHook" to listOf("auto_scroll_unlock"),
-        "DownloadHook" to listOf("download_force_no_watermark", "download_path_enabled"),
+        "DownloadHook" to listOf("download_force_no_watermark", "download_path_enabled", DownloadFileName.ENABLED),
         "MusicUnlockHook" to listOf("music_unlock"),
         "StatusBarHook" to listOf("status_bar_hidden"),
         "ScreenCaptureHook" to listOf("screen_capture_compatibility"),
@@ -73,7 +74,7 @@ object ConfigSchema {
     private val rangePrefixes = listOf("feed_filter_views", "feed_filter_likes", "feed_filter_duration")
     private val stringKeys = setOf("target_region", "sim_operator_code", "sim_operator_name",
         "adaptation_retry_token", "subtitle_cache_clear_revision", "subtitle_render_mode", "custom_language", "custom_timezone", "custom_latitude", "custom_longitude",
-        "share_hidden_custom_keys", "cleanup_hidden_entries", "fixed_speed_value", "speed_expand_list", "download_video_path", "download_image_path",
+        "share_hidden_custom_keys", "cleanup_hidden_entries", "fixed_speed_value", "speed_expand_list", "download_video_path", "download_image_path", DownloadFileName.RULE,
         "video_duration_alert_threshold", "feed_filter_keywords_json", "video_fit_mode", "video_fill_zoom_percent",
         "offline_comment_display_mode", "offline_comment_cache_limit", "offline_comment_reply_limit", "offline_comment_thread_reply_limit") +
         rangePrefixes.flatMap { listOf("${it}_min", "${it}_max") } +
@@ -158,8 +159,9 @@ object ConfigSchema {
                     val minutes = number(key, value, 0.0, Double.MAX_VALUE / 60000)
                     require(minutes > 0) { "时长提示阈值必须大于零" }
                 }
+                DownloadFileName.RULE -> require(DownloadFileName.valid(value))
                 "download_video_path", "download_image_path" -> require(
-                    value.substringBefore('/') in publicMediaDirectories && '/' in value &&
+                    DownloadFolder.tree(value) || value.substringBefore('/') in publicMediaDirectories && '/' in value &&
                     !value.startsWith('/') && !value.contains('\\') &&
                         value.split('/').all { it.isNotBlank() && it == it.trim() && it != "." && it != ".." } &&
                         value.none { it.isISOControl() } && ':' !in value

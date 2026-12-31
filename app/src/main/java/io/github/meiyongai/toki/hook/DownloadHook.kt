@@ -1,6 +1,7 @@
 package io.github.meiyongai.toki.subtitle.hook
 
-import android.content.ContentValues
+import io.github.meiyongai.toki.subtitle.provider.DownloadFolder
+
 import android.content.Context
 import android.os.Environment
 import android.util.Log
@@ -24,7 +25,7 @@ import java.io.File
  * 2. 独立自定义保存路径（视频/图片分类重定向）：
  *    官方保存媒体经 MediaStore 写入相册，携带 `relative_path` 属性。
  *    针对视频（默认 Movies/TikTok）与图片（默认 Pictures/TikTok）分别提供独立的自定义相对路径配置，
- *    在底层写入咽喉通过媒体类型（路径前缀、MIME 类型或文件名扩展名）智能分流并替换为用户配置的目标子路径。
+ *    在 MediaStore 插入时按目标集合和 MIME 类型分类，避免过早根据路径判断。
  */
 object DownloadHook {
 
@@ -56,9 +57,6 @@ object DownloadHook {
 
     /** MediaStore RELATIVE_PATH 合法一级目录（公共媒体根） */
     private val PRIMARY_MEDIA_DIRS = io.github.meiyongai.toki.subtitle.provider.ConfigSchema.publicMediaDirectories
-
-    /** 图片常见扩展名 */
-    private val IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
 
     /**
      * 读取强制无水印下载开关状态。
@@ -101,14 +99,13 @@ object DownloadHook {
     fun init(module: XposedModule, classLoader: ClassLoader) {
         if (forceDownloadEnabled()) HookRuntime.install("DownloadSource") { hookDownloadSource(module, classLoader) }
         hookAclCommonShare(module, classLoader)
-        hookMediaStoreRelativePath(module)
         hookLegacyPublicDirectory(module)
+        if (android.os.Build.VERSION.SDK_INT >= 29) DownloadTreePublication.install(module)
         Log.i(TAG, "媒体保存增强 Hook 初始化挂载就绪")
     }
 
     /**
-     * 官方选源可能因 ug_download_remove_play_addr 放弃播放源。只在无水印选源调用内
-     * 让空地址 Getter 返回该视频已有的完整播放源，原方法继续生成正确文件名和下载任务。
+     * 只在当前作品的同步保存选源调用中比较完整视频。宿主继续生成文件名和下载任务。
      */
     internal fun playbackGetters(videoClass: Class<*>, urlClass: Class<*>): List<java.lang.reflect.Method> {
         val methods = listOf("getRawPlayAddr\$common_model_release", "getPlayAddr", "getPlayAddrBytevc1")
@@ -135,17 +132,21 @@ object DownloadHook {
                 !(videoUrlClass.isInstance(value) && hasDash.invoke(value) == true)
         }
         val scope = DownloadSourceScope()
+        val quality = DownloadQuality(urlClass)
         for (name in listOf("getDownloadNoWatermarkAddr", "getPlayAddrH264")) {
             val getter = videoClass.getMethod(name)
             module.trackHook("DownloadSource", getter).intercept { chain ->
                 val original = chain.proceed()
-                if (!forceDownloadEnabled()) return@intercept original
-                scope.resolve(chain.thisObject, original, usable) {
+                val video = chain.thisObject
+                if (!scope.selectingSame(video) || !forceDownloadEnabled()) return@intercept original
+                val selected = scope.resolve(video, original, usable) {
                     playGetters.asSequence().mapNotNull { method ->
                         method.invoke(chain.thisObject)?.takeIf { getter.returnType.isInstance(it) && usable(it) }
                             ?.also { Log.i(TAG, "无水印选源：$name 缺少有效地址，使用 ${method.name}") }
                     }.firstOrNull()
                 }
+                if (video == null || selected == null || !usable(selected)) return@intercept selected
+                quality.video(video, selected, getter.returnType, usable)
             }
         }
         val select = selector.getDeclaredMethod(HostSymbols.member(HostSymbol.DOWNLOAD_SOURCE, "select"),
@@ -156,6 +157,21 @@ object DownloadHook {
             if (!forceDownloadEnabled() || chain.args[1] != true) return@intercept chain.proceed()
             scope.selecting(getVideo.invoke(chain.args[0])) { chain.proceed() }
         }
+        // 47.6.3 单张保存的返回值为已选中的图片 URL。不要拦截全局 UrlModel 或改写共享图片列表。
+        try {
+            val single = loader.loadClass("X.10z3").getDeclaredMethod("LIZIZ", awemeClass,
+                Int::class.javaPrimitiveType, loader.loadClass("X.10qp"), Boolean::class.javaPrimitiveType)
+            if (single.returnType != String::class.java) return
+            module.trackHook("DownloadSource", single).intercept { chain ->
+                val chosen = chain.proceed() as? String ?: return@intercept null
+                if (!forceDownloadEnabled()) return@intercept chosen
+                val item = chain.args[0] ?: return@intercept chosen
+                val index = chain.args[1] as? Int ?: return@intercept chosen
+                quality.singlePhoto(item, index, chosen)
+            }
+        } catch (_: ReflectiveOperationException) {
+            // Other versions retain their native photo selector.
+        } catch (_: LinkageError) { }
     }
 
     /**
@@ -194,6 +210,7 @@ object DownloadHook {
      */
     fun sanitizeRelativePath(raw: String?, fallbackDefault: String): String {
         if (raw.isNullOrBlank()) return fallbackDefault
+        if (DownloadFolder.tree(raw)) return raw
         val segments = raw.trim()
             .replace('\\', '/')
             .split('/')
@@ -216,7 +233,7 @@ object DownloadHook {
      *     String: 规范化后的视频保存路径。
      *
      * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.redirectRelativePath`: 视频路径重定向。
+     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadTreePublication`: 视频路径重定向。
      *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.hookLegacyPublicDirectory`: 公共目录改写。
      */
     fun resolveConfiguredVideoPath(): String =
@@ -232,7 +249,7 @@ object DownloadHook {
      *     String: 规范化后的图片保存路径。
      *
      * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.redirectRelativePath`: 图片路径重定向。
+     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadTreePublication`: 图片路径重定向。
      *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.hookLegacyPublicDirectory`: 公共目录改写。
      */
     fun resolveConfiguredImagePath(): String =
@@ -240,55 +257,6 @@ object DownloadHook {
             ConfigClient.getString(KEY_DOWNLOAD_IMAGE_PATH, DEFAULT_IMAGE_RELATIVE_PATH),
             DEFAULT_IMAGE_RELATIVE_PATH
         )
-
-    /**
-     * 判定给定上下文是否属于图片保存操作。
-     *
-     * Args:
-     *     originalPath (String): 宿主传入的原始 relative_path。
-     *     contentValues (ContentValues): 当前正被改写的 ContentValues 实例。
-     *
-     * Returns:
-     *     Boolean: 是否为图片媒体。
-     *
-     * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.redirectRelativePath`: 媒体分类判定。
-     */
-    private fun isImageMedia(originalPath: String, contentValues: ContentValues): Boolean {
-        val root = originalPath.trim().trimStart('/').substringBefore('/')
-        if (root.equals(Environment.DIRECTORY_PICTURES, ignoreCase = true)) return true
-        if (root.equals(Environment.DIRECTORY_MOVIES, ignoreCase = true)) return false
-
-        val mime = contentValues.getAsString("mime_type")
-        if (mime?.startsWith("image/", ignoreCase = true) == true) return true
-        if (mime?.startsWith("video/", ignoreCase = true) == true) return false
-
-        val displayName = contentValues.getAsString("_display_name")?.lowercase()
-        if (displayName != null && IMAGE_EXTENSIONS.any { displayName.endsWith(it) }) return true
-
-        return false
-    }
-
-    /**
-     * 将宿主原始相对路径按媒体类型分类重定向至对应的用户配置路径。
-     *
-     * Args:
-     *     original (String): 宿主原始写入的 relative_path。
-     *     contentValues (ContentValues): 宿主填充的 ContentValues 实例。
-     *
-     * Returns:
-     *     String: 重定向后的相对路径。
-     *
-     * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.hookMediaStoreRelativePath`: 写入拦截改写。
-     */
-    private fun redirectRelativePath(original: String, contentValues: ContentValues): String {
-        return if (isImageMedia(original, contentValues)) {
-            resolveConfiguredImagePath()
-        } else {
-            resolveConfiguredVideoPath()
-        }
-    }
 
     /**
      * 挂载 ACLCommonShare 上游权限控制与无水印转码拦截。
@@ -338,44 +306,6 @@ object DownloadHook {
     }
 
     /**
-     * 挂载 MediaStore relative_path 写入拦截（Android 10+ 媒体存储相对路径改写）。
-     *
-     * 仅在自定义路径开关开启、键为 relative_path 且原值为公共媒体路径时
-     * 改写，其余调用按原参数放行，对宿主其余数据库与媒体操作零扰动。
-     *
-     * Args:
-     *     module (XposedModule): LSPosed 现代化模块注入上下文实例。
-     *
-     * Returns:
-     *     Unit: 无返回值。
-     *
-     * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.init`: 模块初始化阶段挂载。
-     */
-    private fun hookMediaStoreRelativePath(module: XposedModule) {
-        val putMethod = ContentValues::class.java.getMethod(
-            "put",
-            String::class.java,
-            String::class.java
-        )
-        val relativePathKey = "relative_path"
-        module.trackHook("DownloadHook", putMethod).intercept { chain ->
-            val args = chain.args
-            val key = args.getOrNull(0) as? String
-            val value = args.getOrNull(1) as? String
-            val thisCv = chain.thisObject as? ContentValues
-            if (pathOverrideEnabled() && key == relativePathKey && !value.isNullOrBlank() &&
-                isPublicMediaRelativePath(value) && thisCv != null
-            ) {
-                chain.proceed(arrayOf(key, redirectRelativePath(value, thisCv)))
-            } else {
-                chain.proceed()
-            }
-        }
-        Log.i(TAG, "已挂载 ContentValues relative_path 分类重定向拦截（开关实时生效）")
-    }
-
-    /**
      * 挂载旧版本（Android 10 以下）公共媒体目录直写拦截。
      *
      * Args:
@@ -402,7 +332,7 @@ object DownloadHook {
                     resolveConfiguredVideoPath()
                 }
                 val externalRoot = Environment.getExternalStorageDirectory()
-                if (externalRoot != null) {
+                if (externalRoot != null && !DownloadFolder.tree(targetRelativePath)) {
                     File(externalRoot, targetRelativePath)
                 } else {
                     original
@@ -412,22 +342,5 @@ object DownloadHook {
             }
         }
         Log.i(TAG, "已挂载 Environment 公共目录分类重定向拦截（开关实时生效）")
-    }
-
-    /**
-     * 判断给定相对路径是否为公共媒体目录族（允许重定向的范围）。
-     *
-     * Args:
-     *     path (String): 待判定相对路径。
-     *
-     * Returns:
-     *     Boolean: 是否为公共媒体路径。
-     *
-     * Callers:
-     *     - `io.github.meiyongai.toki.subtitle.hook.DownloadHook.hookMediaStoreRelativePath`: 拦截判定。
-     */
-    private fun isPublicMediaRelativePath(path: String): Boolean {
-        val root = path.trim().trimStart('/').substringBefore('/')
-        return root in PRIMARY_MEDIA_DIRS
     }
 }

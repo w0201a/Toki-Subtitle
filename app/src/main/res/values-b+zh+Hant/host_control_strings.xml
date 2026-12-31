@@ -34,7 +34,7 @@
     <string name="host_su_denied">未取得 Root 授權。可檢查權限或手動重試。</string>
     <string name="host_su_stop_failed">無法結束 TikTok，請檢查 Root 授權。</string>
     <string name="host_permission_scope">啟動 TikTok 無需授權。取得權限無法證明模組已注入。</string>
-    <string name="toki_current_changes">首頁頂部可查看版本和檢查更新，日誌與診斷收為一行。開啟字幕翻譯時，跟隨原生樣式也能拖曳字幕，保留方向鎖。重新開啟 TikTok 後載入新版模組。</string>
+    <string name="toki_current_changes">"新增影片響度平衡、離線留言進度、下載資料夾選擇和六個命名範本。改善摺疊留言翻譯和影片選流。每次開啟 Toki 或 TikTok 都會檢查更新，可單獨略過這次提醒。重新開啟 TikTok 後載入新版模組。"</string>
     <string name="toki_sample_running">正在取樣…</string>
     <string name="toki_sample_start">手動取樣</string>
     <string name="toki_sample_report">效能取樣</string>

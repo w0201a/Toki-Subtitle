@@ -5,6 +5,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Bundle
+import io.github.meiyongai.toki.subtitle.hook.OfflineCommentDownloadProgress.Coverage
 import android.os.Handler
 import android.os.Looper
 import io.github.libxposed.api.XposedModule
@@ -39,6 +40,9 @@ internal object OfflineCommentDownloadHook {
     }
 
     fun publishedEngine(): String? = publishedStatus()?.getString("storage")
+    fun publishedProgress(): Bundle? = publishedStatus()
+    @Volatile private var rescan: (() -> Unit)? = null
+    fun onOfflineSheet() { if (CommentCoreRollout.selection() == true) CommentEngine.rescan() else rescan?.invoke() }
 
     fun statusSnapshot(): Bundle? {
         val report = publishedStatus() ?: return null
@@ -57,6 +61,8 @@ internal object OfflineCommentDownloadHook {
     fun capture() = LocalOnlyRequest { networkAllowed() }
     fun init(module: XposedModule, loader: ClassLoader) {
         if (CommentCoreRollout.enabled()) CommentEngine.install(module, loader) else initLegacy(module, loader)
+        HookRuntime.onDispose(FEATURE) { rescan = null }
+        OfflineCommentProgressUi.install(module, loader)
     }
     /** Active whenever the process has not opted in to the v3 engine. */
     private fun initLegacy(module: XposedModule, loader: ClassLoader) {
@@ -68,14 +74,13 @@ internal object OfflineCommentDownloadHook {
         val translationWorker = worker("toki-comment-translations")
         val mediaWorker = worker("toki-comment-media")
         val reader = HostOfflineComments(loader); val network = HostCommentPageNetwork(loader); val replies = HostCommentReplyNetwork(loader)
-        data class IngressModel(val model: Any, val generation: Long)
+        data class IngressModel(val model: Any, val generation: Long, val fromScan: Boolean = false)
         val ingressGeneration = AtomicLong(0L)
         val registrationRetryAt = AtomicLong(0L)
         val jobs = OfflineCommentJobStore(prefs(app)); val ingress = OfflineCommentIngress<IngressModel>()
         val aweme = Class.forName("com.ss.android.ugc.aweme.feed.model.Aweme", false, loader)
         val id = aweme.getMethod("getAid")
-        val repository = Class.forName("X.0A6x", false, loader)
-        val list = repository.getDeclaredMethod("LJIJI").apply { check(Modifier.isStatic(modifiers) && List::class.java.isAssignableFrom(returnType)) }
+        val list = OfflineCommentBackfill.library(loader)
         val completion = Class.forName("X.0rF7", false, loader).getDeclaredMethod("LIZ", aweme, String::class.java).apply {
             check(Modifier.isStatic(modifiers) && returnType == Void.TYPE); isAccessible = true
         }
@@ -90,11 +95,18 @@ internal object OfflineCommentDownloadHook {
         fun target(): String = CommentTranslationKey.normalizedTarget(language.invoke(service.get(null)) as String)
             ?: error("Translation target unavailable")
         val closedFlag = AtomicBoolean(false); val readyFlag = AtomicBoolean(false)
-        val draining = AtomicBoolean(false); val scanning = AtomicBoolean(false)
+        val draining = AtomicBoolean(false)
+        lateinit var backfill: OfflineCommentBackfill
         val fetching = AtomicBoolean(false); val translating = AtomicBoolean(false); val cachingMedia = AtomicBoolean(false)
         val failureRuns = OfflineCommentWorkPlan.Lane.entries.associateWith { AtomicInteger(0) }
         val cooldowns = OfflineCommentWorkPlan.Lane.entries.associateWith { AtomicLong(0L) }
         val lastFailure = AtomicReference("")
+        // Scheduling metadata is transient. A durable write per attempt used
+        // to serialize all source, media and translation admissions before a
+        // request could even start. Page/retry/epoch data remains synchronous.
+        val turns = OfflineCommentWorkPlan.Lane.entries.associateWith {
+            java.util.concurrent.ConcurrentHashMap<String, Long>()
+        }
         fun closed() = closedFlag.get()
         fun ready() = readyFlag.get()
         lateinit var pump: () -> Unit
@@ -102,23 +114,27 @@ internal object OfflineCommentDownloadHook {
         lateinit var drain: () -> Unit
         fun publish() {
             if (closed()) return
-            val rows = try { jobs.rows(reader.account(app)).map { it.second } } catch (_: Exception) { emptyList() }
-            progress.set(Bundle().apply {
+            var readFailed = false
+            val rows = try { jobs.rows(reader.account(app)).map { it.second } } catch (_: Exception) {
+                readFailed = true
+                emptyList()
+            }
+            val report = Bundle().apply {
+                putBoolean("readFailed", readFailed)
+                putBoolean("cacheEnabled", ConfigClient.effectiveSnapshotOrNull()?.boolean(KEY) == true)
+                putBoolean("network", networkAllowed())
+                backfill.report(this)
                 putString("storage", "legacy-v1")
-                putInt("batchSize", OfflineCommentWorkPlan.BATCH_SIZE); putInt("videos", rows.size)
-                putInt("originals", rows.count { it.optBoolean("firstPage") })
-                putInt("sourcesReady", rows.count { it.optBoolean("sourceReady") })
-                putInt("mediaReady", rows.count { it.optBoolean("mediaReady", true) }); putInt("commentLimit", cacheLimit())
-                putInt("ready", rows.count { it.optString("state") == "complete" })
-                putInt("preparedPartial", rows.count { it.optBoolean("sourceReady") && it.optBoolean("translationReady") && it.optBoolean("mediaReady", true) && it.optString("state") != "complete" })
-                putInt("partial", rows.count { it.optString("state") == "partial" })
-                putInt("retrying", rows.count { row -> listOf("source", "translation", "media").any { lane -> row.optLong(lane + "RetryAt") > System.currentTimeMillis() } })
+                putInt("batchSize", OfflineCommentWorkPlan.BATCH_SIZE)
+                putInt("commentLimit", cacheLimit())
+                OfflineCommentJobStore.report(this, rows, System.currentTimeMillis())
                 putInt("queued", ingress.size()); putBoolean("verified", ready())
                 putString("failure", if (rows.all { it.optString("state") == "complete" }) "" else lastFailure.get())
                 putLong("updated", System.currentTimeMillis())
-            })
-            HookRuntime.detail(FEATURE, "batch=5 videos=${rows.size} sourceReady=${rows.count { it.optBoolean("sourceReady") }} " +
-                "ready=${rows.count { it.optString("state") == "complete" }} queued=${ingress.size()}; " + lastFailure.get())
+            }
+            progress.set(report)
+            HookRuntime.detail(FEATURE, "batch=5 videos=${rows.size} sourceReady=${report.getInt("sourcesReady")} " +
+                "ready=${report.getInt("ready")} queued=${report.getInt("queued")}; " + lastFailure.get())
         }
         fun record(model: Any) {
             if (closed() || !ready() || !ConfigClient.isReady || !ConfigClient.getBoolean(KEY) || !aweme.isInstance(model)) return
@@ -127,18 +143,40 @@ internal object OfflineCommentDownloadHook {
             val seed = JSONObject().put("account", account).put("video", video).put("cursor", 0L).put("roots", JSONArray())
                 .put("epoch", prefs(app).getLong("epoch:" + account, 0L))
             OfflineCommentArchive.saveModel(app, account, video, reader.serializeModel(model))
-            jobs.register(key, seed) { row ->
-                val first = try { OfflineCommentArchive.page(app, account, video, 0L) != null } catch (_: Exception) { false }
-                if (OfflineCommentJobStore.repairSource(row, cacheLimit(account, video), first, quotas(account, video))) {
-                    OfflineCommentArchive.status(app, account, video, "pending")
+            // Inspect on the index worker, outside the job lock. An active page
+            // worker can advance the revision while a large library is being read.
+            val limits = quotas(account, video)
+            val previous = jobs.get(key)
+            val audit = if (previous?.optBoolean("sourceReady") == true)
+                OfflineCommentArchive.inspect(app, account, video, limits) else null
+            val first = if (audit != null) audit.window?.hasFirstPage == true
+                else OfflineCommentArchive.page(app, account, video, 0L) != null
+            val coverage = if (audit != null && previous != null && audit.missing == null)
+                OfflineCommentDownloadProgress.assess(audit.window, limits, previous) else null
+            val missingMedia = audit?.window != null && previous?.optBoolean("mediaReady", true) == true &&
+                OfflineCommentArchive.missingMedia(audit.window.snapshot.rows, 1) {
+                    OfflineCommentMediaStore.file(app, account, video, it) != null
+                }.isNotEmpty()
+            var changed = false
+            val registered = jobs.register(key, seed) { row ->
+                val state = row.optString("state")
+                val limited = row.optBoolean("limited")
+                if (OfflineCommentJobStore.repairSource(row, limits.comments, first, limits)) changed = true
+                else if (previous != null && previous.optLong("sourceRevision") == row.optLong("sourceRevision")) {
+                    OfflineCommentJobStore.reconcile(row, previous.optLong("sourceRevision"),
+                        first, audit?.missing != null, coverage, missingMedia)
+                    if (coverage != null && row.optLong("sourceRevision") == previous.optLong("sourceRevision")) {
+                        OfflineCommentDownloadProgress.recordCoverage(row, coverage, audit?.window)
+                        if (!missingMedia && (coverage == Coverage.STALLED || coverage == Coverage.SHORT_MAIN ||
+                                coverage == Coverage.SHORT_REPLIES)) {
+                            OfflineCommentDownloadProgress.resumeLegacyStall(row, audit?.window, limits)
+                        }
+                    }
                 }
-                if (!first && (row.optBoolean("firstPage") || row.optBoolean("sourceReady") || row.optLong("cursor") > 0L || row.optBoolean("rootPhase") || row.getJSONArray("roots").length() > 0)) {
-                    row.put("cursor", 0L).put("roots", JSONArray()).put("rootPhase", false).put("nextReply", false)
-                        .put("stalledReplies", JSONObject()).put("sourceNoGrowth", 0).put("sourceIncomplete", false)
-                        .put("sourceReady", false).put("translationReady", false).put("mediaReady", false).put("state", "pending")
-                        .put("sourceRevision", row.optLong("sourceRevision") + 1L)
-                }
-                row.put("firstPage", first)
+                changed = changed || state != row.optString("state") || limited != row.optBoolean("limited")
+            }
+            if (registered && changed) jobs.get(key)?.let {
+                OfflineCommentArchive.sourceStatus(app, account, video, limits.comments, it.optBoolean("limited"), it.optString("state"))
             }
         }
         val ingressTick = Runnable { drain() }
@@ -148,8 +186,10 @@ internal object OfflineCommentDownloadHook {
             if (wait > 0L && !closed()) { main.removeCallbacks(ingressTick); main.postDelayed(ingressTick, wait) }
             else if (!closed() && ready() && ConfigClient.isReady && ConfigClient.getBoolean(KEY) && draining.compareAndSet(false, true)) indexWorker.execute {
                 try { ingress.take(true).forEach { item ->
-                    if (item.generation == ingressGeneration.get()) try { record(item.model) } catch (error: Exception) {
-                        (id.invoke(item.model) as? String)?.let { ingress.offer(it, item) }
+                    if (item.generation == ingressGeneration.get() && (!item.fromScan || OfflineCommentBackfill.allow())) try {
+                        record(item.model)
+                    } catch (error: Exception) {
+                        (id.invoke(item.model) as? String)?.let { ingress.offerIfAbsent(it, item) }
                         registrationRetryAt.set(System.currentTimeMillis() + 30_000L)
                         lastFailure.set(OfflineCommentRequestFailure.describe("register", error))
                         HookRuntime.event(FEATURE, lastFailure.get())
@@ -167,17 +207,25 @@ internal object OfflineCommentDownloadHook {
             ingress.offer(video, IngressModel(model, ingressGeneration.get())); drain()
         }
         enqueueVisible = ::offer
-        fun backfill() {
-            if (!closed() && ready() && ConfigClient.isReady && ConfigClient.getBoolean(KEY) &&
-                ConfigClient.getBoolean(BACKFILL) && scanning.compareAndSet(false, true)) indexWorker.execute {
-                try {
-                    val generation = ingressGeneration.get()
-                    (list.invoke(null) as? List<*>)?.filterNotNull()?.forEach { model ->
-                        if (aweme.isInstance(model)) (id.invoke(model) as? String)?.let { ingress.offer(it, IngressModel(model, generation)) }
-                    }
-                } catch (error: Exception) { lastFailure.set(OfflineCommentRequestFailure.describe("download_list", error)) }
-                finally { scanning.set(false); main.post { drain() } }
-            }
+        backfill = OfflineCommentBackfill(main, indexWorker, { ready() && !closed() }, list,
+            { if (aweme.isInstance(it)) id.invoke(it) as? String else null },
+            { model ->
+                val generation = ingressGeneration.get()
+                val video = id.invoke(model) as String
+                ingress.offerIfAbsent(video, IngressModel(model, generation, fromScan = true))
+            }, ::publish, { drain(); pump() })
+        rescan = backfill::request
+        // Refresh mid-window as well as at the end. A 60+ video window may
+        // otherwise suppress all visible progress until a slow final request.
+        val refreshTick = Runnable {
+            if (!closed()) try { indexWorker.execute { publish() } }
+            catch (_: java.util.concurrent.RejectedExecutionException) { }
+        }
+        val nextReport = AtomicLong()
+        fun dirty() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val due = nextReport.get()
+            if (now >= due && nextReport.compareAndSet(due, now + 1_500L)) main.postDelayed(refreshTick, 300L)
         }
         fun <T> await(start: ((Result<T>) -> Unit) -> AutoCloseable): T {
             val latch = CountDownLatch(1); val result = AtomicReference<Result<T>?>()
@@ -194,20 +242,19 @@ internal object OfflineCommentDownloadHook {
             val account = job.getString("account"); val video = job.getString("video")
             val limits = quotas(account, video)
             val limit = limits.comments
-            val archived = OfflineCommentArchive.scoped(app, account, video, limits)?.snapshot
+            val inspection = OfflineCommentArchive.inspect(app, account, video, limits)
+            val archived = inspection.window?.snapshot
             val selected = archived?.rows.orEmpty()
-            val upgrade = OfflineCommentArchive.metadataPage(app, account, video, limit, job.optBoolean("refreshMedia"), limits, selected)
+            val upgrade = inspection.missing ?: OfflineCommentArchive.metadataPage(app, account, video, limit, job.optBoolean("refreshMedia"), limits, selected)
             if (limits.rootCount(selected) >= limit) job.put("rootPhase", true)
             val oldRoots = job.getJSONArray("roots")
             val roots = JSONArray()
             val replyIndex = limits.indexReplies(selected)
             val rootIds = OfflineCommentDownloadProgress.knownReplies(job)
             for (candidate in selected) {
-                if (candidate.parentId.isNotBlank() || candidate.depth != 0 || candidate.id in rootIds) continue
-                val cursor = archived?.replyCursors?.get(candidate.id)
-                if (replyIndex.acceptsReplies(candidate.id) && (cursor?.hasMore ?: (candidate.replyCount > replyIndex.directCount(candidate.id)))) {
-                    oldRoots.put(JSONObject().put("id", candidate.id).put("cursor", if (cursor?.hasMore == true) cursor.next ?: 0L else 0L))
-                }
+                if (candidate.id in rootIds) continue
+                val cursor = OfflineCommentDownloadProgress.replyStart(inspection.window, candidate, replyIndex) ?: continue
+                oldRoots.put(JSONObject().put("id", candidate.id).put("cursor", cursor))
             }
             for (i in 0 until oldRoots.length()) {
                 val candidate = oldRoots.getJSONObject(i)
@@ -218,14 +265,16 @@ internal object OfflineCommentDownloadHook {
                 roots.getJSONObject(0).getString("id") else ""
             val cursor = upgrade?.cursor ?: if (root.isNotEmpty()) roots.getJSONObject(0).getLong("cursor") else job.optLong("cursor")
             if (job.optBoolean("rootPhase") && roots.length() == 0 && upgrade == null) {
-                val covered = OfflineCommentArchive.coverage(app, account, video)
-                val quota = limits.rootCount(selected) >= limit && selected.all { it.mediaKnown }
+                val assessment = OfflineCommentDownloadProgress.assess(inspection.window, limits, job)
+                val covered = assessment == Coverage.FULL
+                val quota = assessment == Coverage.LIMITED
+                OfflineCommentDownloadProgress.recordCoverage(job, assessment, inspection.window)
                 if (!active(job) || !jobs.finishSource(key, job, covered, quota)) return
                 OfflineCommentArchive.sourceStatus(app, account, video, limit, quota && !covered,
                     jobs.get(key)?.optString("state") ?: "pending")
                 return
             }
-            val saved = try { OfflineCommentArchive.page(app, account, video, cursor, root) } catch (_: Exception) { null }
+            val saved = OfflineCommentArchive.page(app, account, video, cursor, root)
             val page = saved?.takeIf { !job.optBoolean("refreshSource") && !job.optBoolean("refreshMedia") &&
                 OfflineCommentArchive.replyTotalsVerified(app, account, video, cursor, root) && it.rows.all { row -> row.mediaKnown } } ?: run {
                 val model = reader.parseModel(OfflineCommentArchive.model(app, account, video))
@@ -244,53 +293,86 @@ internal object OfflineCommentDownloadHook {
                 OfflineCommentArchive.save(app, merged, cursor, root, verifiedReplyTotals = true) { active(job) }
                 merged
             }
-            val after = OfflineCommentArchive.selectedRows(app, account, video, limit, quotas(account, video))
-            if (upgrade != null && !job.optBoolean("refreshMedia") && !OfflineCommentArchive.replyTotalsVerified(app, account, video, cursor, root) && after.count { !it.mediaKnown } >= selected.count { !it.mediaKnown })
+            if (!active(job) || quotas(account, video) != limits) return
+            val result = if (page === saved) inspection else OfflineCommentArchive.inspect(app, account, video, limits)
+            val after = result.window?.snapshot?.rows.orEmpty()
+            if (upgrade != null && inspection.missing == null && !job.optBoolean("refreshMedia") &&
+                OfflineCommentDownloadProgress.metadataStuck(saved, selected, after)) {
+                // Use the source retry schedule instead of committing the same
+                // unresolved page as a success on every worker turn.
                 throw IllegalStateException("Comment media metadata unavailable")
+            }
             if (upgrade == null) {
-                val next = OfflineCommentDownloadProgress.advance(cursor, page)
+                val blocked = OfflineCommentDownloadProgress.blockedCursor(cursor, page)
+                val next = if (blocked) null else OfflineCommentDownloadProgress.advance(cursor, page)
                 if (root.isEmpty()) {
                     val known = OfflineCommentDownloadProgress.knownReplies(job)
-                    page.rows.filter { it.depth == 0 && it.parentId.isBlank() && it.replyCount > page.rows.count { child -> child.parentId == it.id } }
-                        .forEach { if (known.add(it.id)) roots.put(JSONObject().put("id", it.id).put("cursor", 0L)) }
+                    // Consult the whole selection once. An overlapping main page
+                    // can omit replies which have already reached their last page.
+                    val updated = if (page === saved) replyIndex else limits.indexReplies(after)
+                    for (row in page.rows) {
+                        if (row.id in known) continue
+                        val start = OfflineCommentDownloadProgress.replyStart(result.window, row, updated) ?: continue
+                        if (known.add(row.id)) roots.put(JSONObject().put("id", row.id).put("cursor", start))
+                    }
+                    // Replaying a verified local page cannot introduce a new ID into
+                    // its own archive. Never spend the network retry budget on it.
+                    val replay = page === saved
                     val noGrowth = OfflineCommentDownloadProgress.noGrowth(job.optInt("sourceNoGrowth"),
-                        selected.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id },
-                        after.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id }, page.hasMore)
-                    job.put("sourceNoGrowth", noGrowth)
+                        if (replay) emptySet() else selected.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id },
+                        if (replay) emptySet() else after.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id },
+                        page.hasMore, replay)
+                    val stopped = blocked && limits.rootCount(after) < limit
+                    job.put("sourceNoGrowth", noGrowth).put("mainCursorBlocked", stopped)
                     if (next != null && noGrowth < 3) job.put("cursor", next) else {
                         job.put("rootPhase", true)
-                        if (noGrowth >= 3) job.put("sourceIncomplete", true)
+                        if (stopped || noGrowth >= 3) job.put("sourceIncomplete", true)
                     }
                     job.put("nextReply", true)
                 } else {
-                    OfflineCommentDownloadProgress.advanceReply(job, next, selected, after, limits)
+                    OfflineCommentDownloadProgress.advanceReply(job, next, selected, after, limits, replay = page === saved, blocked = blocked)
                 }
             }
-            val quota = limits.rootCount(after) >= limit && job.getJSONArray("roots").let { queue ->
-                if (queue.length() == 0) return@let true
+            val pendingRepair = result.missing != null
+            val queue = job.getJSONArray("roots")
+            // An indexed repair is independent of the normal main/reply cursor.
+            // Preserve its phase across multiple gaps. After the last repair,
+            // inspect any newly admitted replies before settling the job.
+            val repaired = inspection.missing != null
+            if (repaired) OfflineCommentDownloadProgress.resumeRepairedMain(job, result, limits)
+            job.put("repairingPage", pendingRepair || repaired)
+            val ended = !pendingRepair && job.optBoolean("rootPhase") && queue.length() == 0
+            val canFinish = !pendingRepair && (ended || limits.rootCount(after) >= limit && queue.let {
                 val updated = limits.indexReplies(after)
-                (0 until queue.length()).none { updated.acceptsReplies(queue.getJSONObject(it).getString("id")) }
-            } && after.all { it.mediaKnown }
-            val ended = job.optBoolean("rootPhase") && job.getJSONArray("roots").length() == 0
-            val covered = ended && OfflineCommentArchive.coverage(app, account, video)
+                (0 until it.length()).none { i -> updated.acceptsReplies(it.getJSONObject(i).getString("id")) }
+            })
+            val assessment = if (canFinish) OfflineCommentDownloadProgress.assess(result.window, limits, job)
+                else Coverage.UNVERIFIED
+            OfflineCommentDownloadProgress.recordCoverage(job, assessment, result.window)
+            val covered = assessment == Coverage.FULL
+            val quota = assessment == Coverage.LIMITED
+            if (repaired && (covered || quota)) job.put("sourceIncomplete", false).put("repairingPage", false)
             check(active(job))
             if (!jobs.commitPage(key, job, covered, quota) {
                 main.removeCallbacks(pageReady)
                 main.post(pageReady)
             }) return
-            if (ended && !covered && !quota) HookRuntime.event(FEATURE, "server exhausted before coverage; saved partial archive retained")
+            if (ended && !repaired && !covered && !quota) HookRuntime.event(FEATURE, "server exhausted before coverage; saved partial archive retained")
             OfflineCommentArchive.sourceStatus(app, account, video, limit, quota && !covered, "pending")
         }
         fun translateRow(key: String, job: JSONObject) {
             check(active(job)); val lang = target()
-            if (job.optString("target") != lang) jobs.change(key, job.optLong("epoch")) { it.put("target", lang).put("translationReady", false) }
+            // updateTarget runs before every translation window. If the language
+            // changed during the window, let the next one restart with its own job.
+            if (job.optString("target") != lang) return
+            val offset = job.optInt("translationOffset")
             val account = job.getString("account"); val video = job.getString("video")
             val limits = quotas(account, video)
             fun current() = active(job) && target() == lang && quotas(account, video) == limits
-            val page = OfflineCommentArchive.translationBatch(app, account, video, lang, limits) ?: return
+            val page = OfflineCommentArchive.translationBatch(app, account, video, lang, limits, offset) ?: return
             if (page.rows.isEmpty()) {
                 if (OfflineCommentArchive.page(app, account, video, 0L) != null && current() &&
-                    jobs.finishTranslation(key, job.optLong("epoch"), job.optLong("sourceRevision"))) {
+                    jobs.finishTranslation(key, job.optLong("epoch"), job.optLong("sourceRevision"), lang)) {
                     val state = jobs.get(key)?.optString("state") ?: "pending"
                     OfflineCommentArchive.status(app, account, video, state)
                 }
@@ -315,9 +397,7 @@ internal object OfflineCommentDownloadHook {
                 AutoCloseable { cancelled.set(true); main.post { task?.close() } }
             } }, commit = { results ->
                 if (OfflineCommentArchive.commitTranslations(app, account, video, results, ::current)) {
-                    jobs.change(key, job.optLong("epoch")) {
-                        it.put("translationAttempts", 0).put("translationRetryAt", 0L).put("state", "pending")
-                    }
+                    jobs.translationProgress(key, job)
                 }
             })
         }
@@ -355,8 +435,9 @@ internal object OfflineCommentDownloadHook {
         fun failed(key: String, job: JSONObject, lane: OfflineCommentWorkPlan.Lane, error: Exception) {
             val prefix = when (lane) { OfflineCommentWorkPlan.Lane.SOURCE -> "source"; OfflineCommentWorkPlan.Lane.TRANSLATION -> "translation"; OfflineCommentWorkPlan.Lane.MEDIA -> "media" }
             val detail = OfflineCommentRequestFailure.describe(prefix, error)
-            lastFailure.set(detail)
-            jobs.change(key, job.optLong("epoch")) {
+            if (lane == OfflineCommentWorkPlan.Lane.TRANSLATION) {
+                if (!job.has("target") || !jobs.translationFailed(key, job, detail, System.currentTimeMillis())) return
+            } else jobs.change(key, job.optLong("epoch")) {
                 val attempt = maxOf(it.optInt(prefix + "Attempts") + 1,
                     if (lane == OfflineCommentWorkPlan.Lane.SOURCE) it.optInt("coverageFailures") else 0)
                 it.put(prefix + "Attempts", attempt).put(prefix + "RetryAt", System.currentTimeMillis() + OfflineCommentWorkPlan.retryDelay(attempt))
@@ -365,6 +446,7 @@ internal object OfflineCommentDownloadHook {
                     it.put("refreshMedia", true).put("sourceReady", false).put("sourceRetryAt", 0L)
                 }
             }
+            lastFailure.set(detail)
             if (active(job)) OfflineCommentArchive.status(app, job.getString("account"), job.getString("video"), "partial", detail)
             val remoteFailure = generateSequence(error as Throwable?) { it.cause }.take(8)
                 .any { it is IOException || it is TimeoutException }
@@ -391,8 +473,16 @@ internal object OfflineCommentDownloadHook {
                     if (lane == OfflineCommentWorkPlan.Lane.TRANSLATION) {
                         jobs.updateTarget(account, target())
                     }
-                    val batch = OfflineCommentWorkPlan.ordered(jobs.plans(account, lane), lane, System.currentTimeMillis())
-                    pools.getValue(lane).runWindow(batch, 4) { item ->
+                    val lastRuns = turns.getValue(lane)
+                    val batch = OfflineCommentWorkPlan.window(jobs.plans(account, lane).map {
+                        lastRuns[it.key]?.let { time -> it.copy(lastRun = time) } ?: it
+                    }, lane, System.currentTimeMillis())
+                    // Return to queue selection after the first turn if the
+                    // source backlog exceeds one slice. Avoid deep continuations
+                    // overtaking videos that have not had their turn.
+                    val turnsPerItem = if (lane == OfflineCommentWorkPlan.Lane.SOURCE &&
+                        batch.size >= OfflineCommentWorkPlan.BATCH_SIZE * 2) 1 else 4
+                    pools.getValue(lane).runWindow(batch, turnsPerItem) { item ->
                         if (closed() || !networkAllowed() || cooldowns.getValue(lane).get() > System.currentTimeMillis()) return@runWindow false
                         val job = jobs.get(item.key) ?: return@runWindow false
                         if (!active(job) || job.optString("account") != account) return@runWindow false
@@ -400,12 +490,11 @@ internal object OfflineCommentDownloadHook {
                         // Re-read durable work on every turn, including the page cursor and retry deadline.
                         if (job.optBoolean(prefix + "Ready", lane == OfflineCommentWorkPlan.Lane.MEDIA)) return@runWindow false
                         if (job.optLong(prefix + "RetryAt") > System.currentTimeMillis()) return@runWindow false
-                        if (!jobs.change(item.key, job.optLong("epoch")) {
-                                it.put(prefix + "LastRun", System.currentTimeMillis())
-                            }) return@runWindow false
+                        lastRuns[item.key] = System.currentTimeMillis()
                         try {
                             when (lane) { OfflineCommentWorkPlan.Lane.SOURCE -> sourcePage(item.key, job); OfflineCommentWorkPlan.Lane.TRANSLATION -> translateRow(item.key, job); OfflineCommentWorkPlan.Lane.MEDIA -> mediaRow(item.key, job) }
                             failureRuns.getValue(lane).set(0)
+                            dirty()
                             true
                         }
                         catch (error: Exception) { failed(item.key, job, lane, error); false }
@@ -440,6 +529,8 @@ internal object OfflineCommentDownloadHook {
         module.trackHook(FEATURE,clearEvent,requiresConfiguration=false).intercept{chain->
             val result=chain.proceed()
             if(ready()&&chain.args[2]===manualClear) {
+                backfill.cancel()
+                turns.values.forEach { it.clear() }
                 ingressGeneration.incrementAndGet(); ingress.clear()
                 val account=reader.account(app)
                 // Epoch barrier is synchronous; outstanding fetch/translation callbacks cannot repopulate cleared data.
@@ -448,6 +539,7 @@ internal object OfflineCommentDownloadHook {
                     try { jobs.removeExpired(account) } finally {
                         OfflineCommentArchive.clearAccountAfterManualClear(app, account)
                     }
+                    publish()
                     HookRuntime.count(FEATURE,"用户手动清空全部离线视频后清理同账号评论伴随缓存")
                 }
             }
@@ -462,15 +554,20 @@ internal object OfflineCommentDownloadHook {
                     validated = network
                     indexWorker.execute {
                         try { jobs.retry(reader.account(app)) } catch (_: Exception) { }
-                        main.post { backfill(); drain(); pump() }
+                        publish()
+                        main.post { backfill.request(); drain(); pump() }
                     }
-                } else if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && validated == network) validated = null
+                } else if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) && validated == network) {
+                    validated = null; main.post(refreshTick)
+                }
             }
-            override fun onLost(network: Network) { if (validated == network) validated = null }
+            override fun onLost(network: Network) { if (validated == network) { validated = null; main.post(refreshTick) } }
         }
         try { cm.registerDefaultNetworkCallback(callback) } catch (_: Exception) { }
         HookRuntime.onDispose(FEATURE) {
             closedFlag.set(true); enqueueVisible = null; progress.set(null); ingress.clear()
+            backfill.close()
+            main.removeCallbacks(refreshTick)
             main.removeCallbacks(pageReady)
             main.removeCallbacks(sourceTick); main.removeCallbacks(translationTick); main.removeCallbacks(mediaTick); main.removeCallbacks(ingressTick)
             indexWorker.shutdownNow(); sourceWorker.shutdownNow(); translationWorker.shutdownNow(); mediaWorker.shutdownNow()
@@ -481,7 +578,7 @@ internal object OfflineCommentDownloadHook {
             readyFlag.set(OfflineCommentDownloadContract.verify(app))
             publish()
             main.post {
-                if (ready()) { drain(); backfill(); pump() }
+                if (ready()) { drain(); backfill.request(); pump() }
                 else HookRuntime.state(FEATURE, "下载回调代码不匹配，未自动联网")
             }
         }
@@ -489,7 +586,12 @@ internal object OfflineCommentDownloadHook {
         HookRuntime.subscribe(FEATURE) { snapshot -> if (snapshot != null) {
             val next = listOf(snapshot.boolean(KEY), snapshot.boolean(BACKFILL), snapshot.boolean(PASSIVE), snapshot.string(OfflineCommentPreferences.LIMIT, "2500") ?: "2500",
                 OfflineCommentPreferences.replies(snapshot.string(OfflineCommentPreferences.REPLY_LIMIT)), OfflineCommentPreferences.threadReplies(snapshot.string(OfflineCommentPreferences.THREAD_LIMIT)))
-            if (next != signature) { signature = next; if (snapshot.boolean(KEY)) backfill() }
+            if (next != signature) {
+                signature = next
+                if (snapshot.boolean(KEY) && snapshot.boolean(BACKFILL)) backfill.request()
+                else backfill.cancel()
+                main.post(refreshTick)
+            }
             if (snapshot.boolean(KEY)) { drain(); pump() }
             else {
                 ingressGeneration.incrementAndGet()

@@ -29,6 +29,9 @@ internal class CommentResponseTranslationQueue<T>(
     private val pending = LinkedHashMap<String, Entry<T>>()
     // Park only failed visible rows. Other rows keep using available transport slots.
     private val waiting = LinkedHashMap<String, Entry<T>>()
+    // Keep only validated segments for visible comments interrupted between
+    // deliveries. The full identity is the key. Scope reset drops every part.
+    private val accepted = LinkedHashMap<String, ManualCommentTranslation.Progress>()
     private val completed = LinkedHashMap<String, String>()
     // The host can copy a preview into a replacement model, including its target
     // language. Preserve the last preview across cancellation and failed segments
@@ -84,6 +87,7 @@ internal class CommentResponseTranslationQueue<T>(
         pending.remove(key)?.let(::discard)
         waiting.remove(key)?.let(::discard)
         active[key]?.let(::release)
+        accepted.remove(key)
         completed[key] = text
         if (previews[key] == text) previews.remove(key)
         if (completed.size > capacity) {
@@ -165,6 +169,13 @@ internal class CommentResponseTranslationQueue<T>(
                     release(value)
                     return@changed
                 }
+                if (state.busy && state.completed > 0 && state.total > 1 && key in visibleKeys()) {
+                    val task = value.task
+                    if (task != null && accepted[key]?.results?.count { it != null } != state.completed) {
+                        accepted[key] = task.progress()
+                        if (accepted.size > 32) accepted.remove(accepted.keys.first())
+                    }
+                }
                 val finished = !state.busy && state.failed == 0 && state.completed == state.total
                 val result = state.translated ?: state.original.takeIf { finished }
                 if (!state.busy) {
@@ -185,12 +196,13 @@ internal class CommentResponseTranslationQueue<T>(
                 }
             })
             value.task = session
-            session.start(value.source)
+            session.start(value.source, accepted[key])
             return
         }
     }
     fun cancel() {
         revision++
+        accepted.clear()
         val cancelled = active.values.toList()
         active.clear()
         cancelled.forEach { it.task?.close(); it.task = null }

@@ -1,14 +1,14 @@
-# Toki Subtitle 2.1.66 (186)
+# Toki Subtitle 2.1.80 (200)
 
 **Rootless users need [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest).** On rooted devices, enable Toki in LSPosed. Both setups use the same Universal APK.
 
-[Download the stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [Verify SHA-256](SHA256SUMS-2.1.66.txt) · [Changes since 2.1.23 and known issues](RELEASE_NOTES_2.1.66.md#english) · [中文说明](README.zh-CN.md)
+[Download the stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80) · [Verify SHA-256](SHA256SUMS-2.1.80.txt) · [Changes since 2.1.66 and known issues](RELEASE_NOTES_2.1.80.md#english) · [中文说明](README.zh-CN.md)
 
 Subtitles follow the current player as you open comments. Switch one comment back to its original text without affecting the others. Choose which controls to hide in Search, Inbox and the video feed. To prepare comments and captions for offline viewing in parallel, enable multithreaded downloads and translation under Downloads → Offline videos.
 
 赞助完全自愿，不影响功能使用。可在首页打开「赞助字幕版开发」，选择微信或支付宝并保存原图扫码。收款码作为应用公开资源随源码发布。
 
-[Recent changes](CHANGELOG.md) · [Issues and fixes](docs/ISSUES_AND_FIXES.md) · [Link destinations](docs/LINKS.md) · [Release guide](RELEASING.md)
+[Recent changes](CHANGELOG.md) · [Feature verification (Chinese)](docs/FEATURE_STATUS_ZH.md) · [Issues and fixes](docs/ISSUES_AND_FIXES.md) · [Link destinations](docs/LINKS.md) · [Release guide](RELEASING.md)
 
 Sponsorship is voluntary and does not gate features. The provided payment QR images are public application resources. Signing keys, device diagnostics, screenshots, host APKs and decompiled host files are excluded from this repository.
 
@@ -59,7 +59,7 @@ through a Material 3 interface with 57 language options.
 | Android | Android 9 (API 28) or newer |
 | Rootless | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) configured with the target TikTok app and the external Toki module |
 | Rooted | LSPosed with **libxposed API 102** support |
-| TikTok | On a configured rootless device running **47.6.3**, the module loaded and read its settings after the upgrade from 185 to 186. |
+| TikTok | On a configured rootless device running **47.6.3**, the module loaded and read its settings after the upgrade from 192 to 200. |
 | Module scope | `com.zhiliaoapp.musically` or `com.ss.android.ugc.trill` |
 
 Adaptation targets the official TikTok client. Code can differ across distribution channels even for the same version. Other builds and third-party clients require separate testing.
@@ -68,7 +68,7 @@ Adaptation targets the official TikTok client. Code can differ across distributi
 
 Export your settings first. Production and Debug builds use different signatures. If Android reports a mismatch, keep the original data and check the source of the installed APK.
 
-1. Install `Toki-Subtitle-2.1.66-universal-release.apk` from the [stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66).
+1. Install `Toki-Subtitle-2.1.80-universal-release.apk` from the [stable release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80).
 2. Choose the setup that matches your device.
    - **Rootless** — Check the target app and external module in Toki LSPatch. An existing external setup can use an in-place Toki update. A copy embedded in an older patched app stays at its previous version.
    - **Rooted** — Enable Toki in LSPosed and select the installed TikTok package in its scope.

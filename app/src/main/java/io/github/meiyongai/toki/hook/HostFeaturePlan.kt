@@ -29,7 +29,8 @@ internal class HostFeaturePlan(private val startup: ConfigSnapshot?) {
     /** Candidate discovery does not enable any business callback before hooks are installed. */
     @Synchronized fun liveCandidates(requested: ConfigSnapshot): List<String> = liveInstallable.filter {
         it !in features && it !in rejected && canInstallLive(it) && enabled(it, requested) &&
-            (it != "DownloadHook" || downloadRepair || requested.boolean("download_path_enabled"))
+            (it != "DownloadHook" || downloadRepair || requested.boolean("download_path_enabled") ||
+                requested.boolean("download_filename_enabled"))
     }.sortedBy { if (it == "ProgressBarHook") 0 else 1 }
 
     /** Admit only after installation succeeds. Failed or startup-frozen features cannot be promoted. */
@@ -84,7 +85,7 @@ internal class HostFeaturePlan(private val startup: ConfigSnapshot?) {
 
     companion object {
         val platform = setOf("SimHook", "LocaleHook", "TimeZoneHook", "GpsHook")
-        val directHost = setOf("DanmakuEntranceHook", "HdrPlaybackHook", "StatusBarHook", "VideoDurationAlertHook", "ScreenCaptureHook", "SharePanelCleanupHook", "AuthorLocationHook", "QuickCommentCleanupHook", "TemplateCleanupHook", "PageCleanupHook", "HoldSpeedGestureHook", "OfflineVideoHook")
+        val directHost = setOf("DanmakuEntranceHook", "HdrPlaybackHook", "VideoLoudnessHook", "StatusBarHook", "VideoDurationAlertHook", "ScreenCaptureHook", "SharePanelCleanupHook", "AuthorLocationHook", "QuickCommentCleanupHook", "TemplateCleanupHook", "PageCleanupHook", "HoldSpeedGestureHook", "OfflineVideoHook")
         // Environment, fixed rate, menu reads and audio group reads update live; immersive window restoration remains separate.
         val liveInstallable = setOf("OfflineCommentDownloadHook", "LayoutCleanupHook", "AuthorLocationHook", "CommentTranslateHook",
             "CommentCopyHook", "CommentStickerDownloadHook", "ManualCommentTranslateHook", "CachedCommentTranslateHook", "VideoTranslateHook", "LiveSwipeLockHook",

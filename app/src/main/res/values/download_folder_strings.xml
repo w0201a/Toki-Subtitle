@@ -1,0 +1,13 @@
+<resources>
+    <string name="download_pick_folder">Choose folder</string>
+    <string name="download_default_folder">Reset</string>
+    <string name="download_folder_help">Type a video subfolder under Movies or DCIM, or an image subfolder under Pictures or DCIM. Use Choose folder for other writable locations. Access is retained only when you save. Toki exports to the document folder directly. Supported TikTok saves keep the original in your gallery and copy it to the folder.</string>
+    <string name="download_folder_error">Cannot use this location. Select a writable folder or reset the path.</string>
+    <string name="download_filename_title">Custom file names</string>
+    <string name="download_filename_summary">Choose a template or create a naming rule</string>
+    <string name="download_filename_rule">File name rule</string>
+    <string name="download_filename_preview">Preview · %1$s</string>
+    <string name="download_filename_error">Use 1–96 characters. Check the fields and remove any path, extension or reserved character.</string>
+    <string name="download_filename_help">Use {date} for YYYYMMDD, {time} for HHMMSS or {year}, {month}, {day} separately. {type} is the media type, {name} the original stem and {id} a random suffix. A unique suffix and the actual extension are added automatically. Turn on this setting to use the rule for new saves.</string>
+    <string name="download_filename_templates">Tap a template to edit it</string>
+</resources>

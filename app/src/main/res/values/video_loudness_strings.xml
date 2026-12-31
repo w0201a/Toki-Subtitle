@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_loudness_section">Video volume</string>
+    <string name="video_loudness_title">Balance video loudness</string>
+    <string name="video_loudness_summary">Toki balances current and preloaded videos using their measured loudness. Videos without a measurement keep their original volume. System volume is unchanged.</string>
+</resources>

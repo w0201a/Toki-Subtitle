@@ -41,4 +41,36 @@ class OfflineCommentDownloadProgressTest {
         assertEquals(0, OfflineCommentDownloadProgress.noGrowth(2, known, known, false))
     }
 
+
+    @Test fun replayedPagesDoNotIncrementOrResetTheNetworkGuard() {
+        val ids = setOf("one", "two", "three", "four")
+        var n = 0
+        repeat(5) { n = OfflineCommentDownloadProgress.noGrowth(n, ids, ids, true, replay = true) }
+        assertEquals(0, n)
+        repeat(3) {
+            n = OfflineCommentDownloadProgress.noGrowth(n, ids, ids, true)
+            assertEquals(it + 1, OfflineCommentDownloadProgress.noGrowth(n,ids,ids,true,replay=true))
+        }
+        assertEquals(3,n)
+    }
+
+    @Test fun invalidContinuationIsDistinctFromTheLastPage() {
+        val progress = OfflineCommentDownloadProgress
+        assertTrue(progress.blockedCursor(20L,page()))
+        assertTrue(progress.blockedCursor(20L,page().copy(nextCursor=null)))
+        assertTrue(progress.blockedCursor(30L,page()))
+        assertFalse(progress.blockedCursor(0L,page()))
+        assertFalse(progress.blockedCursor(20L,page().copy(hasMore=false)))
+    }
+
+    @Test fun refreshingAnOldPageCannotSucceedOnUnrelatedMediaChanges() {
+        val progress = OfflineCommentDownloadProgress
+        val old = row()
+        val extra = old.copy(id="other")
+        val before = listOf(old,extra)
+        assertTrue(progress.metadataStuck(page(),before,listOf(old,extra.copy(mediaKnown=true))))
+        assertFalse(progress.metadataStuck(page(),before,listOf(old.copy(mediaKnown=true),extra)))
+        assertFalse(progress.metadataStuck(null,before,before))
+        assertFalse(progress.metadataStuck(page(),listOf(extra),listOf(extra)))
+    }
 }

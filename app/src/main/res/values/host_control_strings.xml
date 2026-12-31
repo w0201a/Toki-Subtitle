@@ -34,7 +34,7 @@
     <string name="host_su_denied">Root access unavailable. Check your grant or try again.</string>
     <string name="host_su_stop_failed">Could not stop TikTok. Check Root access.</string>
     <string name="host_permission_scope">Starting TikTok needs no permission. Access cannot confirm module injection.</string>
-    <string name="toki_current_changes">Open version details and check for updates at the top of Home. Logs and diagnostics open from a single row. Drag captions with native styling and keep your axis locks. Reopen TikTok to load the updated module.</string>
+    <string name="toki_current_changes">"Balance video loudness, track offline comment progress and choose download folders and file name templates. Toki checks for updates when you open either app. Reopen TikTok to load the updated module."</string>
     <string name="toki_sample_running">Sampling…</string>
     <string name="toki_sample_start">Sample performance</string>
     <string name="toki_sample_report">Performance report</string>

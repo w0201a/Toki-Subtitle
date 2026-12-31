@@ -1,5 +1,8 @@
 package io.github.meiyongai.toki.subtitle.hook
 
+import io.github.meiyongai.toki.subtitle.provider.DownloadFolder
+import io.github.meiyongai.toki.subtitle.provider.DownloadFileName
+
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -102,19 +105,29 @@ internal object PanoramaExport {
     }
 
     private fun publish(context: Context, jpg: File, active: () -> Boolean) {
+        val path = if (ConfigClient.getBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED))
+            DownloadHook.resolveConfiguredImagePath() else DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH
+        val outputName = DownloadFileName.resolve(ConfigClient.effectiveSnapshotOrNull(),
+            "Toki-panorama-" + UUID.randomUUID() + ".jpg", "panorama", "jpg")
+        if (DownloadFolder.tree(path)) {
+            check(active())
+            DownloadFolder.write(context, path, "image/jpeg", outputName) { out ->
+                jpg.inputStream().use { check(it.copyTo(out) == jpg.length()) }
+                check(active())
+            }
+            return
+        }
         val resolver = context.contentResolver
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "Toki-panorama-" + UUID.randomUUID() + ".jpg")
+            put(MediaStore.Images.Media.DISPLAY_NAME, outputName)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             if (Build.VERSION.SDK_INT >= 29) {
-                val path = if (ConfigClient.getBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED))
-                    DownloadHook.resolveConfiguredImagePath() else DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH
                 put(MediaStore.Images.Media.RELATIVE_PATH, path)
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
         }
         check(active())
-        val uri = checkNotNull(resolver.insert(images, values))
+        val uri = checkNotNull(DownloadTreePublication.ownInsert { resolver.insert(images, values) })
         var complete = false
         try {
             checkNotNull(resolver.openOutputStream(uri)).use { out ->

@@ -2,11 +2,15 @@ package io.github.meiyongai.toki.subtitle.hook
 
 import java.util.concurrent.atomic.AtomicInteger
 
-/** Network concurrency is bounded independently of executor queue length. Source and media stay single-flight. */
+/** Network concurrency is bounded independently of executor queue length. The repository permits one live cursor per video and lane. */
 internal class CommentConcurrency(private val translations:Int=4, private val parallel: () -> Boolean = { false }) {
     init { require(translations in 1..8) }
     private val running=CommentRepository.Lane.entries.associateWith{AtomicInteger()}
-    fun capacity(lane: CommentRepository.Lane) = if (lane == CommentRepository.Lane.TRANSLATION) translations else 1
+    fun capacity(lane: CommentRepository.Lane) = when (lane) {
+        CommentRepository.Lane.SOURCE -> 3
+        CommentRepository.Lane.TRANSLATION -> translations
+        CommentRepository.Lane.MEDIA -> 2
+    }
     fun limit(lane: CommentRepository.Lane) = if (parallel()) capacity(lane) else 1
     fun acquire(lane:CommentRepository.Lane):Boolean {
         val counter=running.getValue(lane)

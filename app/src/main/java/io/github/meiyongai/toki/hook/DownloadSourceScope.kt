@@ -4,6 +4,8 @@ package io.github.meiyongai.toki.subtitle.hook
 internal class DownloadSourceScope {
     private val current = ThreadLocal<Any?>()
 
+    fun selectingSame(video: Any?): Boolean = video != null && current.get() === video
+
     fun <T> selecting(video: Any?, block: () -> T): T {
         val previous = current.get()
         current.set(video)

@@ -5,7 +5,13 @@
     <string name="offline_comment_status_cache_off">下载时缓存评论已关闭。已保存的内容仍可查看，重新开启后会继续处理未完成的任务。</string>
     <string name="offline_comment_status_open">查看离线评论缓存状态</string>
     <string name="offline_comment_status_title">离线评论缓存</string>
-    <string name="offline_comment_status_hint">后台分批处理，不在播放页面显示进度或弹窗。这里仅查看状态；返回主页后任务仍继续。视频下载完成不代表评论和译文已全部就绪。</string>
+    <string name="offline_comment_status_hint">开启缓存后，查看此页时会自动刷新。进度条统计已处理完的视频，包括全部就绪和部分完成。部分完成的视频可能缺少一些评论或回复。视频下载进度单独计算。</string>
+    <string name="offline_comment_status_summary">已登记 %2$d 个视频，全部就绪 %1$d 个\n原文与回复抓取结束 %3$d 个，等待重试 %4$d 个</string>
+    <string name="offline_comment_status_scanning">正在检查已下载的离线视频…</string>
+    <string name="offline_comment_status_scanned">上次扫描找到 %1$d 个离线视频。</string>
+    <string name="offline_comment_status_scan_failed">未能扫描离线视频。下方显示已登记的任务。</string>
+    <string name="offline_comment_status_read_failed">暂时无法读取评论任务，请刷新重试。</string>
+    <string name="offline_comment_status_needs_cache">主动补齐和打开旧视频时补齐都需要开启「下载时缓存评论原文与译文」。请手动开启以允许后台联网。</string>
     <string name="offline_comment_status_values">已登记视频：%1$d\n已存首批原文：%2$d\n原文与回复抓取结束：%3$d\n全部就绪：%4$d\n等待重试：%5$d\n每批处理：%6$d 个视频</string>
     <string name="offline_comment_status_partial">部分完成：%1$d</string>
     <string name="offline_comment_status_local_only">仅本地浏览（未排队）：%1$d</string>
@@ -20,4 +26,18 @@
     <string name="offline_comment_status_source_retry">部分评论请求未完成，后台会按间隔继续重试。</string>
     <string name="offline_comment_status_retry">部分任务尚未完成，等待后台继续处理。</string>
     <string name="offline_comment_status_refresh">刷新状态</string>
+    <string name="offline_comment_auto_active">已开启后台自动补齐离线评论</string>
+    <string name="offline_comment_auto_passive">已开启观看离线视频时补齐评论</string>
+    <string name="offline_comment_auto_download">已开启下载时缓存评论</string>
+    <string name="offline_comment_sheet_scan_failed">离线视频扫描未完成</string>
+    <string name="offline_comment_sheet_waiting">等待网络连接</string>
+    <string name="offline_comment_sheet_retry">等待重试 %1$d 个</string>
+    <string name="offline_comment_sheet_counts">全部就绪 %1$d/%2$d · 原文已处理 %3$d</string>
+    <string name="offline_comment_status_settled">已处理 %1$d/%2$d 个已登记视频</string>
+    <string name="offline_comment_status_remaining">已登记未完成 %1$d 个</string>
+    <string name="offline_comment_status_translation_ready">译文已就绪 %1$d 个视频</string>
+    <string name="offline_comment_status_limited">有 %1$d 个视频已达到缓存上限</string>
+    <string name="offline_comment_status_lanes">未完成的视频数 · 原文与回复 %1$d · 翻译 %2$d · 图片与贴纸 %3$d。同一视频可能出现在多项中。</string>
+    <string name="offline_comment_status_reasons">部分完成原因 · 主评论少于标注数 %1$d · 回复不足 %2$d · 分页停滞 %3$d</string>
+    <string name="offline_comment_status_ended">主评论不足的视频中，有 %1$d 个已到末页，保留现有评论。</string>
 </resources>

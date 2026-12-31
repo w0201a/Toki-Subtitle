@@ -1,0 +1,13 @@
+<resources>
+    <string name="download_pick_folder">選擇資料夾</string>
+    <string name="download_default_folder">恢復預設</string>
+    <string name="download_folder_help">手填影片路徑請用 Movies 或 DCIM 下的子目錄，圖片請用 Pictures 或 DCIM 下的子目錄。其他可寫位置請點「選擇資料夾」，儲存後才會保留授權。Toki 直接匯出到文件目錄。支援的 TikTok 原生儲存會保留相簿原件並複製到所選目錄。</string>
+    <string name="download_folder_error">無法使用這個位置。請選擇可寫資料夾或恢復預設路徑。</string>
+    <string name="download_filename_title">自訂儲存檔名</string>
+    <string name="download_filename_summary">選擇範本或編寫檔名規則</string>
+    <string name="download_filename_rule">檔名規則</string>
+    <string name="download_filename_preview">預覽 · %1$s</string>
+    <string name="download_filename_error">請輸入 1 至 96 個字元，檢查欄位名稱，移除路徑、副檔名或無效字元。</string>
+    <string name="download_filename_help">以 {date} 表示年月日，{time} 表示時分秒，也可拆成 {year}、{month}、{day}。{type} 為媒體類型，{name} 為原檔名，{id} 為隨機短碼。未寫短碼時會自動補上，副檔名隨實際格式加入。開啟本項開關後套用到新儲存的檔案。</string>
+    <string name="download_filename_templates">點選範本後可以繼續編輯</string>
+</resources>

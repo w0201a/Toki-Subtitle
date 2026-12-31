@@ -717,6 +717,54 @@ class PageCleanupBindingsTest {
     }
 
     @Config(sdk = [29, 35])
+    @Test fun staticRepostPromptWorksWithEmptyCarouselAndLeavesRealNotesIntact() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val stack = FrameLayout(activity)
+        activity.setContentView(stack)
+        val ids = mutableMapOf<View, String>(stack to "ljh")
+        val types = mutableMapOf<View, String>()
+        fun child(parent: FrameLayout, kind: String = "", name: String = "") = FrameLayout(activity).also {
+            parent.addView(it)
+            if (name.isNotEmpty()) ids[it] = name
+            if (kind.isNotEmpty()) types[it] = kind
+        }
+        val frame = child(child(stack, name = "ey3"))
+        child(frame, "X.0AOQ", "wb_guide")
+        val info = child(frame, "X.0AP4", "wb_info_opt")
+        val carousel = child(frame, "X.0AQt", "uhh").apply { visibility = View.GONE }
+        child(info)
+        child(info)
+        fun targets() = VideoRepostGuide.notePrompts(carousel, ids::get) { types[it].orEmpty() }
+        assertTrue(targets().isEmpty())
+        val note = child(info, "X.0Ohy")
+        child(note, "X.0Oi0")
+        child(note, "X.0Oi2")
+        child(note, "X.0Oi5")
+        val prompt = child(note, "X.0Oi8").apply {
+            addView(android.widget.ImageView(activity))
+            addView(android.widget.TextView(activity))
+        }
+        assertEquals(listOf(prompt), targets())
+        val item = PageCleanupItem.VIDEO_REPOST_GUIDE
+        val bindings = PageCleanupBindings(CleanViewGate())
+        val pages = PageSurfaces(bindings)
+        bindings.configure(setOf(item))
+        pages.configure(setOf(item), false)
+        pages.reconcile(targets().associateWith { item })
+        assertEquals(View.GONE, prompt.visibility)
+        assertEquals(View.VISIBLE, info.visibility)
+        for (i in 0..2) assertEquals(View.VISIBLE, note.getChildAt(i).visibility)
+        types[prompt] = "X.0Oi5"
+        pages.reconcile(targets().associateWith { item })
+        assertEquals(View.VISIBLE, prompt.visibility)
+        types[prompt] = "X.0Oi8"
+        ids[info] = "other"
+        assertTrue(targets().isEmpty())
+        pages.close()
+        bindings.close()
+    }
+
+    @Config(sdk = [29, 35])
     @Test fun noteGuideHidesOnlyThePencilPromptOnBothRecycledPages() {
         val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
         val stack = FrameLayout(activity)
@@ -807,4 +855,80 @@ class PageCleanupBindingsTest {
         pages.close()
         bindings.close()
     }
+
+    @Config(sdk = [29, 35])
+    @Test fun landingCardCollapsesIndependentlyAndRestoresOnSlotReuse() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val bindings = PageCleanupBindings(CleanViewGate())
+        val pages = PageSurfaces(bindings)
+        @Suppress("UNCHECKED_CAST")
+        val ids = PageSurfaces::class.java.getDeclaredField("ids").apply { isAccessible = true }
+            .get(pages) as MutableMap<Int, String>
+        fun <T : View> T.named(name: String): T = apply {
+            id = View.generateViewId()
+            ids[id] = name
+        }
+        val root = frame().named("ll4")
+        activity.setContentView(root)
+        val stack = android.widget.LinearLayout(activity).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        root.addView(stack, -1, -2)
+        val history = frame().named("k9q")
+        val slot = frame().named("ve8")
+        stack.addView(history, -1, 126)
+        stack.addView(slot, -1, -2)
+        stack.addView(frame().named("js5"), -1, -2)
+        stack.addView(frame().named("ux_"), -1, -2)
+        val panel = X.`0Gni`(activity)
+        val bridge = X.`0HJ6`(activity)
+        val card = com.lynx.tasm.behavior.ui.view.AndroidView(activity)
+        val icon = X.`0EFl`(activity)
+        slot.addView(panel, -1, 132)
+        panel.addView(bridge)
+        bridge.addView(card)
+        card.addView(icon)
+        fun configure(item: PageCleanupItem) {
+            bindings.configure(setOf(item))
+            pages.configure(setOf(item), false)
+        }
+        fun verify(hidden: Boolean) {
+            val found = linkedMapOf<View, PageCleanupItem>()
+            pages.inspect(activity, found)
+            assertEquals(if (hidden) mapOf(panel to PageCleanupItem.SEARCH_SUGGESTIONS) else emptyMap(), found)
+            pages.reconcile(found)
+            root.measure(View.MeasureSpec.makeMeasureSpec(1440, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1853, View.MeasureSpec.EXACTLY))
+            root.layout(0, 0, 1440, 1853)
+            assertEquals(if (hidden) View.GONE else View.VISIBLE, panel.visibility)
+            assertEquals(if (hidden) 126 else 258, stack.height)
+            assertEquals(View.VISIBLE, history.visibility)
+            assertEquals(View.VISIBLE, slot.visibility)
+        }
+        try {
+            configure(PageCleanupItem.SEARCH_TRENDS)
+            verify(false)
+            configure(PageCleanupItem.SEARCH_SUGGESTIONS)
+            pages.beforeSearchDraw(activity)
+            assertEquals(View.GONE, panel.visibility)
+            verify(true)
+            val extra = android.widget.EditText(activity)
+            card.addView(extra, 0, 0)
+            verify(false)
+            card.removeView(extra)
+            verify(true)
+            val mixed = frame()
+            slot.addView(mixed, 0, 0)
+            verify(false)
+            slot.removeView(mixed)
+            verify(true)
+            configure(PageCleanupItem.SEARCH_TRENDS)
+            verify(false)
+            ids[history.id] = "js5"
+            configure(PageCleanupItem.SEARCH_SUGGESTIONS)
+            verify(false)
+        } finally {
+            pages.close()
+            bindings.close()
+        }
+    }
+
 }

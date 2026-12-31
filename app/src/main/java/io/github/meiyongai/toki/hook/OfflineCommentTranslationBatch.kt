@@ -6,10 +6,22 @@ internal object OfflineCommentTranslationBatch {
     const val SIZE = 8
     private const val TURN_NS = 1_500_000_000L
 
-    fun pending(rows: List<OfflineCommentData.Row>, target: String, count: Int): List<OfflineCommentData.Row> {
-        val ready = rows.asSequence().filter { it.source.isNotBlank() && !it.sourceTruncated &&
+    fun pending(rows: List<OfflineCommentData.Row>, target: String, count: Int, offset: Int = 0): List<OfflineCommentData.Row> {
+        require(count in 1..SIZE)
+        // The offset counts still-pending originals, never translated or truncated rows.
+        // A productive turn removes its results, leaving the failed prefix in place.
+        val candidates = rows.asSequence().filter { it.source.isNotBlank() && !it.sourceTruncated &&
             (it.translation.isNullOrBlank() || CommentTranslationKey.normalizedTarget(it.language) != target)
-        }.take(count).toList()
+        }
+        val skip = offset.coerceAtLeast(0)
+        val ready = candidates.drop(skip).take(count).toList().ifEmpty {
+            // Wrap only at the end. Avoid counting an entire archive before each
+            // successful batch, or sizing an allocation from a persisted offset.
+            if (skip == 0) emptyList() else {
+                val size = candidates.count()
+                if (size == 0) emptyList() else candidates.drop(skip % size).take(count).toList()
+            }
+        }
         // A truncated original must prevent completion but never starve later complete rows.
         return ready.ifEmpty { listOfNotNull(rows.firstOrNull { it.sourceTruncated && it.source.isNotBlank() }) }
     }

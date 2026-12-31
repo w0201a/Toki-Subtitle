@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
@@ -57,10 +58,12 @@ class AppUpdateUiTest {
     @get:Rule val compose = createEmptyComposeRule()
     private lateinit var controller: ActivityController<ComponentActivity>
     private lateinit var view: ComposeView
+    private val onHome = mutableStateOf(true)
     private class Store : UpdateStateStore {
         var state = UpdateState()
+        @Volatile var writable = true
         override fun read() = state
-        override fun write(state: UpdateState) { this.state = state }
+        override fun write(state: UpdateState) { check(writable); this.state = state }
     }
     @Before fun createHost() {
         controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
@@ -71,13 +74,13 @@ class AppUpdateUiTest {
         controller.pause().stop().destroy(); shadowOf(Looper.getMainLooper()).idle()
     }
     private fun scene(source: ReleaseSource, store: Store = Store(), language: AppLanguage = AppLanguage.ENGLISH, access: ShellAccess = ShellAccess.HIDDEN, showLabel: Boolean = true, onOpen: (String) -> Unit = {}) {
-        val engine = UpdateEngine(ReleaseVersion(2, 1, 23), store, source, { 1_000_000 })
+        val engine = UpdateEngine(ReleaseVersion(2, 1, 23), store, source)
         view.setContent {
             val context = LocaleHelper.wrapContext(controller.get(), language, controller.get().resources.configuration)
             CompositionLocalProvider(LocalContext provides context, LocalConfiguration provides context.resources.configuration) {
                 MaterialTheme { Surface { Column(Modifier.width(360.dp).padding(16.dp)) {
                     PermissionNotice(access, false) {}
-                    AppUpdateSection(onOpenUrl = onOpen, engine = engine, showLabel = showLabel)
+                    AppUpdateSection(onOpenUrl = onOpen, engine = engine, showLabel = showLabel, showEntry = onHome.value)
                 } } }
             }
         }
@@ -104,7 +107,7 @@ class AppUpdateUiTest {
         compose.onNodeWithText("You are using the latest available stable version.").assertIsDisplayed()
         compose.onAllNodesWithText("New features and bug fixes").assertCountEquals(0)
     }
-    @Test fun newVersionShowsFeatureAndFixNotesOnceAndOnlyOpensOfficialReleaseAfterClick() {
+    @Test fun newVersionOpensOfficialReleaseOnlyOnClickAndPauseAloneIsNotAnotherVisit() {
         val calls = AtomicInteger(); val store = Store(); var opened: String? = null
         val item = AppRelease(ReleaseVersion(2, 1, 24), "v2.1.24", "New: subtitles.\nFix: comment performance.")
         scene(ReleaseSource { calls.incrementAndGet(); item }, store, onOpen = { opened = it })
@@ -113,7 +116,6 @@ class AppUpdateUiTest {
         compose.onNodeWithText("View update and download").performClick()
         assertEquals("https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.24", opened)
         compose.onNodeWithText("Close").performClick()
-        assertEquals(item.version, store.state.notified)
         compose.runOnUiThread { controller.pause(); controller.resume() }
         compose.waitForIdle(); assertEquals(1, calls.get())
         compose.onAllNodesWithText("New version 2.1.24").assertCountEquals(0)
@@ -122,6 +124,91 @@ class AppUpdateUiTest {
         compose.onNodeWithTag("available-release-notes").performClick()
         compose.onNodeWithText(item.notes).assertIsDisplayed()
         assertEquals(1, calls.get())
+    }
+    private fun reopen() {
+        compose.runOnUiThread { controller.pause().stop() }
+        compose.waitForIdle()
+        compose.runOnUiThread { controller.restart().start().resume().visible() }
+    }
+    private fun waitForOffer() {
+        compose.waitUntil(10_000) {
+            runCatching { compose.onNodeWithTag("ignore-update-version").assertIsEnabled(); true }.getOrDefault(false)
+        }
+    }
+    @Test fun closingRepeatsOnlyAfterForegroundAndWorksAwayFromHome() {
+        val calls = AtomicInteger()
+        val item = AppRelease(ReleaseVersion(2, 1, 24), "v2.1.24", "Details")
+        scene(ReleaseSource { calls.incrementAndGet(); item })
+        waitForOffer()
+        compose.onNodeWithText("Close").performClick()
+        compose.runOnIdle { onHome.value = false }
+        compose.onNodeWithTag("home-updates").assertDoesNotExist()
+        compose.runOnIdle { onHome.value = true }
+        compose.onNodeWithTag("home-updates").assertIsDisplayed()
+        compose.onNodeWithTag("ignore-update-version").assertDoesNotExist()
+        assertEquals(1, calls.get())
+        compose.runOnIdle { onHome.value = false }
+        reopen()
+        waitForOffer()
+        compose.onNodeWithText(item.notes).assertIsDisplayed()
+        assertEquals(2, calls.get())
+    }
+    @Test fun quickReopenWhileFirstRequestIsBlockedChecksAgainAndRejectsStaleResult() {
+        val calls = AtomicInteger()
+        val finish = java.util.concurrent.CountDownLatch(1)
+        val current = AppRelease(ReleaseVersion(2, 1, 25), "v2.1.25", "Current release")
+        val old = AppRelease(ReleaseVersion(2, 1, 24), "v2.1.24", "Obsolete release")
+        val store = Store()
+        try {
+            scene(ReleaseSource {
+                if (calls.incrementAndGet() == 1) {
+                    check(finish.await(20, java.util.concurrent.TimeUnit.SECONDS))
+                    old
+                } else current
+            }, store)
+            compose.waitUntil(10_000) { calls.get() == 1 }
+            reopen()
+            waitForOffer()
+            compose.onNodeWithText(current.notes).assertIsDisplayed()
+            assertEquals(2, calls.get())
+        } finally { finish.countDown() }
+        compose.waitForIdle()
+        assertEquals(current, store.state.pending)
+        compose.onNodeWithText(old.notes).assertDoesNotExist()
+    }
+    @Test fun ignoringOnlyThisVersionPersistsAndManualCheckCanStillShowIt() {
+        val calls = AtomicInteger()
+        val item = AppRelease(ReleaseVersion(2, 1, 24), "v2.1.24", "Release notes")
+        val newer = AppRelease(ReleaseVersion(2, 1, 25), "v2.1.25", "More improvements")
+        scene(ReleaseSource { if (calls.incrementAndGet() >= 4) newer else item })
+        waitForOffer()
+        compose.onNodeWithTag("ignore-update-version").performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(item.notes).fetchSemanticsNodes().isEmpty() }
+        reopen()
+        compose.waitUntil(10_000) { calls.get() == 2 }
+        openUpdates(calls)
+        compose.onNodeWithTag("ignore-update-version").assertDoesNotExist()
+        compose.onNodeWithTag("manual-update-check").performClick()
+        waitForOffer()
+        compose.onNodeWithText(item.notes).assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Close").performClick()
+        reopen()
+        waitForOffer()
+        compose.onNodeWithText(newer.notes).assertIsDisplayed()
+        assertEquals(4, calls.get())
+    }
+    @Test fun failedIgnoreLeavesAVisibleRetryAndTheReleaseOpen() {
+        val store = Store()
+        val item = AppRelease(ReleaseVersion(2, 1, 24), "v2.1.24", "Release notes")
+        scene(ReleaseSource { item }, store)
+        waitForOffer()
+        store.writable = false
+        compose.onNodeWithTag("ignore-update-version").performClick()
+        val error = controller.get().getString(R.string.app_update_ignore_failed)
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(error).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(item.notes).assertIsDisplayed()
+        compose.onNodeWithTag("ignore-update-version").assertIsEnabled()
     }
     @Test fun noPermissionEnvironmentHidesAllPermissionTextEvenInReleaseNotes() {
         val calls = AtomicInteger()

@@ -1,6 +1,8 @@
 package io.github.meiyongai.toki.subtitle.hook
 
 import android.content.Context
+import io.github.meiyongai.toki.subtitle.hook.OfflineCommentDownloadProgress.Coverage
+import io.github.meiyongai.toki.subtitle.ui.screen.cacheStatus
 import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,12 +27,70 @@ class OfflineCommentJobStoreTest {
         override fun edit(): SharedPreferences.Editor {
             val delegate = backing.edit()
             return object : SharedPreferences.Editor by delegate {
+                // Keep chained putString(...).commit() on this counting editor.
+                override fun putString(key: String?, value: String?): SharedPreferences.Editor {
+                    delegate.putString(key, value)
+                    return this
+                }
                 override fun commit(): Boolean {
                     commits++
                     return !fail && delegate.commit()
                 }
             }
         }
+    }
+
+    @Test fun unchangedLibraryScanSkipsAllSecondPassCommitsAndHonorsClear() {
+        val counted = CountingPreferences(prefs())
+        val store = OfflineCommentJobStore(counted)
+        repeat(2) { round ->
+            repeat(65) { i ->
+                val video = "scan-$i"
+                assertTrue(store.register(video, row(video = video)) { it.put("firstPage", true) })
+                val saved = JSONObject(checkNotNull(counted.backing.getString(video, null)))
+                assertEquals(video, saved.getString("video"))
+                assertTrue(saved.getBoolean("firstPage"))
+            }
+            assertEquals("round $round", 65, counted.commits)
+        }
+        assertTrue(store.register("scan-0", row(video = "scan-0")) { it.put("firstPage", false) })
+        assertEquals(66, counted.commits)
+        assertFalse(store.get("scan-0")!!.getBoolean("firstPage"))
+        assertTrue(counted.backing.edit().putLong("epoch:a", 1L).commit())
+        assertFalse(store.register("scan-0", row(video = "scan-0")) { fail("expired registration") })
+        assertEquals(66, counted.commits)
+    }
+
+    @Test fun progressLineUsesRealCountsOnlyAndNeverClaimsUnverifiedCompletion() {
+        val report = android.os.Bundle().apply {
+            putInt("videos", 65)
+            putInt("ready", 32)
+            putInt("sourcesReady", 57)
+            putBoolean("network", true)
+        }
+        val ui = OfflineCommentProgressUi
+        assertFalse(ui.message(context, report, true, false).contains("65"))
+        report.putBoolean("verified", true)
+        assertTrue(ui.message(context, report, true, false).contains("32"))
+        assertTrue(ui.message(context, report, true, false).contains("65"))
+        assertTrue(ui.message(context, report, true, false).contains("57"))
+        assertNotEquals(ui.message(context, report, true, false), ui.message(context, report, false, true))
+        report.putBoolean("readFailed", true)
+        assertFalse(ui.message(context, report, false, false).contains("65"))
+    }
+
+    @Test fun sheetInsertionStaysInItsOwnVerticalSection() {
+        val root = android.widget.FrameLayout(context)
+        val column = android.widget.LinearLayout(context).apply { orientation = android.widget.LinearLayout.VERTICAL }
+        val row = android.widget.LinearLayout(context)
+        val title = android.widget.TextView(context)
+        root.addView(column)
+        column.addView(row)
+        row.addView(title)
+        assertEquals(column to row, OfflineCommentProgressUi.parent(title, root))
+        assertNull(OfflineCommentProgressUi.parent(title, android.widget.FrameLayout(context)))
+        assertNull(OfflineCommentProgressUi.parent(title, row))
+        assertEquals(1, column.childCount)
     }
 
     @Test fun reconnectAndRetargetCommitOnceForSixtyFiveVideosAndSkipNoOps() {
@@ -110,7 +170,7 @@ class OfflineCommentJobStoreTest {
             })
             assertEquals(1, wakes)
             assertFalse(store.commitPage("last", job, true, false) { fail("stale revision notified") })
-            assertTrue(store.finishTranslation("last", 0L, 2L))
+            assertTrue(store.finishTranslation("last", 0L, 2L, ""))
             assertTrue(store.finishMedia("last", 0L, 2L))
             assertEquals("complete", store.get("last")!!.getString("state"))
         }
@@ -142,12 +202,12 @@ class OfflineCommentJobStoreTest {
     @Test fun translationCannotCompleteARevisionWithNewOriginalPages() {
         val store = OfflineCommentJobStore(prefs()); store.put("key", row().put("sourceReady", true))
         store.change("key", 0L) { it.put("sourceRevision", 2L).put("translationReady", false) }
-        assertFalse(store.finishTranslation("key", 0L, 1L)); assertFalse(store.get("key")!!.getBoolean("translationReady"))
-        assertTrue(store.finishTranslation("key", 0L, 2L)); assertEquals("complete", store.get("key")!!.getString("state"))
+        assertFalse(store.finishTranslation("key", 0L, 1L, "")); assertFalse(store.get("key")!!.getBoolean("translationReady"))
+        assertTrue(store.finishTranslation("key", 0L, 2L, "")); assertEquals("complete", store.get("key")!!.getString("state"))
     }
     @Test fun translatedFirstPageIsStillPendingUntilAllOriginalsAndRepliesAreReady() {
         val store = OfflineCommentJobStore(prefs()); store.put("key", row())
-        assertTrue(store.finishTranslation("key", 0L, 1L))
+        assertTrue(store.finishTranslation("key", 0L, 1L, ""))
         assertEquals("pending", store.get("key")!!.getString("state"))
         assertTrue(store.get("key")!!.getBoolean("translationReady")); assertFalse(store.get("key")!!.getBoolean("sourceReady"))
     }
@@ -155,7 +215,7 @@ class OfflineCommentJobStoreTest {
         val store = OfflineCommentJobStore(prefs()); store.put("key", row())
         prefs().edit().putLong("epoch:a", 1L).commit()
         assertFalse(store.change("key", 0L) { it.put("cursor", 999L) })
-        assertFalse(store.finishTranslation("key", 0L, 1L))
+        assertFalse(store.finishTranslation("key", 0L, 1L, ""))
         assertFalse(store.register("key", row().put("epoch", 1L)) { it.put("cursor", 888L) })
         assertEquals(0L, store.get("key")!!.getLong("cursor"))
     }
@@ -172,14 +232,14 @@ class OfflineCommentJobStoreTest {
         store.change("key", 0L) { it.put("sourceRevision", 3L) }
         assertTrue(store.register("key", row()) { it.put("schema", 2).put("sourceRevision", 1L) })
         assertEquals(3L, store.get("key")!!.getLong("sourceRevision"))
-        assertFalse(store.finishTranslation("key", 0L, 1L))
-        assertTrue(store.finishTranslation("key", 0L, 3L))
+        assertFalse(store.finishTranslation("key", 0L, 1L, ""))
+        assertTrue(store.finishTranslation("key", 0L, 3L, ""))
     }
 
     @Test fun completionRequiresMediaAndStaleMediaCannotFinishANewSourceRevision() {
         val store = OfflineCommentJobStore(prefs())
         store.put("rich", row().put("sourceReady", true).put("mediaReady", false))
-        assertTrue(store.finishTranslation("rich", 0L, 1L))
+        assertTrue(store.finishTranslation("rich", 0L, 1L, ""))
         assertEquals("pending", store.get("rich")!!.getString("state"))
         store.change("rich", 0L) { it.put("sourceRevision", 2L) }
         assertFalse(store.finishMedia("rich", 0L, 1L))
@@ -285,7 +345,7 @@ class OfflineCommentJobStoreTest {
         fun checkState(covered: Boolean, quota: Boolean, stall: Boolean, expected: String) {
             val job = row().put("sourceIncomplete", stall).put("mediaReady", true)
             store.put("last", job)
-            assertTrue(store.finishTranslation("last", 0L, 1L))
+            assertTrue(store.finishTranslation("last", 0L, 1L, ""))
             assertTrue(store.finishSource("last", job, covered, quota))
             assertEquals(expected, store.get("last")!!.getString("state"))
         }
@@ -300,10 +360,304 @@ class OfflineCommentJobStoreTest {
         val store = OfflineCommentJobStore(prefs)
         store.put("partial", org.json.JSONObject().put("account", "a".repeat(64)).put("video", "partial").put("epoch", 0L)
             .put("sourceRevision", 1L).put("sourceReady", true).put("sourceIncomplete", true).put("mediaReady", true))
-        assertTrue(store.finishTranslation("partial", 0L, 1L))
+        assertTrue(store.finishTranslation("partial", 0L, 1L, ""))
         assertEquals("partial", store.get("partial")!!.getString("state"))
         assertTrue(store.finishMedia("partial", 0L, 1L))
         assertEquals("partial", store.get("partial")!!.getString("state"))
     }
 
+
+    private fun prepared() = row().put("sourceReady", true).put("translationReady", true)
+        .put("mediaReady", true).put("sourceIncomplete", true).put("state", "partial")
+
+    @Test fun replyLimitsAreIndependentOfTopQuotaAndCannotMaskMissingRepliesOrStalls() {
+        val root = comment("a").copy(replyCount = 5, mediaKnown = true)
+        val rows = listOf(root, comment("b","a").copy(mediaKnown = true), comment("c","a").copy(mediaKnown = true))
+        val snapshot = OfflineCommentData.Snapshot("a", "video", 1, rows, 1, false, false)
+        val window = OfflineCommentArchive.Window(snapshot, 0, null, hasFirstPage = true)
+        fun assess(q: OfflineCommentBudget.Quotas, job: JSONObject = prepared(), data: OfflineCommentArchive.Window = window) =
+            OfflineCommentDownloadProgress.assess(data, q, job)
+        val q = OfflineCommentBudget.Quotas(200, 1000, 2)
+        assertEquals(Coverage.LIMITED, assess(q))
+        assertEquals(Coverage.LIMITED, assess(q.copy(replies = 2, perThread = 9)))
+        assertEquals(Coverage.LIMITED, assess(q.copy(replies = 0), data = window.copy(snapshot = snapshot.copy(rows = listOf(root)))))
+        assertEquals(Coverage.SHORT_REPLIES, assess(q.copy(perThread = 3, comments = 1)))
+        assertEquals(Coverage.SHORT_MAIN, assess(q, data = window.copy(snapshot = snapshot.copy(total = 2))))
+        assertEquals(Coverage.STALLED, assess(q, prepared().put("sourceNoGrowth", 3)))
+        assertEquals(Coverage.STALLED, assess(q, prepared().put("stalledReplies", JSONObject().put("a", true))))
+        assertEquals(Coverage.UNVERIFIED, assess(q, data = window.copy(hasFirstPage = false)))
+        assertEquals(Coverage.FULL, assess(q, data = window.copy(snapshot = snapshot.copy(rows = listOf(root.copy(replyCount = 0))))))
+    }
+
+    @Test fun unchangedQuotasCorrectOldPartialLocallyAndReopenOnlyMissingWork() {
+        val job = prepared()
+        fun audit(gap: Boolean = false, media: Boolean = false, revision: Long = 1L) =
+            OfflineCommentJobStore.reconcile(job, revision, true, gap, Coverage.LIMITED, media)
+        audit()
+        assertEquals("complete", job.getString("state"))
+        assertTrue(job.getBoolean("limited"))
+        assertEquals(1L, job.getLong("sourceRevision"))
+        audit(media = true)
+        assertTrue(job.getBoolean("sourceReady"))
+        assertTrue(job.getBoolean("translationReady"))
+        assertFalse(job.getBoolean("mediaReady"))
+        assertEquals(2L, job.getLong("sourceRevision"))
+        audit(gap = true)
+        assertTrue(job.getBoolean("sourceReady"))
+        audit(gap = true, revision = 2)
+        assertFalse(job.getBoolean("sourceReady"))
+        assertTrue(job.getBoolean("firstPage"))
+        assertEquals(3L, job.getLong("sourceRevision"))
+        assertEquals("pending", job.getString("state"))
+    }
+
+    @Test fun productionProgressSeparatesTerminalPartialAndThreeOverlappingQueues() {
+        val limited = prepared()
+        OfflineCommentJobStore.reconcile(limited, 1, true, false, Coverage.LIMITED, false)
+        val partial = prepared().put("coverage", "SHORT_MAIN")
+        val pending = row().put("mediaReady", false).put("sourceRetryAt", 999L)
+        val report = android.os.Bundle().apply {
+            putString("storage", "legacy-v1"); putBoolean("verified", true); putBoolean("cacheEnabled", true)
+        }
+        OfflineCommentJobStore.report(report, listOf(limited, partial, pending), 500)
+        val ui = report.cacheStatus()
+        assertEquals(1, ui.finishedPartial)
+        assertEquals(1, ui.remaining)
+        assertEquals(1, ui.limited)
+        assertEquals(2, ui.translationReady)
+        assertEquals(1, ui.pendingMedia)
+        assertEquals(1, ui.pendingTranslation)
+        assertEquals(1, ui.pendingSource)
+        assertEquals(1, ui.retrying)
+        assertEquals(1, report.getInt("shortMain"))
+        assertTrue(ui.showNetworkHint)
+        OfflineCommentJobStore.report(report, listOf(limited, partial), 500)
+        assertFalse(report.cacheStatus().showNetworkHint)
+        assertEquals(0, report.cacheStatus().remaining)
+    }
+
+    @Test fun multipleMissingPagesKeepTheReplyPhaseAndDoNotCancelBackoffOrMarkReady() {
+        val store = OfflineCommentJobStore(prefs())
+        val job = prepared().put("rootPhase", true)
+        OfflineCommentJobStore.reconcile(job, 1, true, true, null, false)
+        job.put("sourceRetryAt", 99L)
+        OfflineCommentJobStore.reconcile(job, 2, true, true, null, false)
+        assertEquals(99L, job.getLong("sourceRetryAt"))
+        assertEquals(2L, job.getLong("sourceRevision"))
+        store.put("repair", job)
+        assertTrue(store.commitPage("repair", job, false, false) {})
+        val next = store.get("repair")!!
+        assertTrue(next.getBoolean("rootPhase"))
+        assertFalse(next.getBoolean("sourceReady"))
+        assertTrue(next.getBoolean("repairingPage"))
+        assertEquals(0, next.optInt("coverageFailures"))
+    }
+
+    @Test fun cachedReplyContinuationDoesNotSpendRealNoGrowthRetries() {
+        val job = row()
+        val rows = listOf(comment("a"))
+        val q = OfflineCommentBudget.Quotas(20, 50, 10)
+        job.getJSONArray("roots").put(JSONObject().put("id", "a").put("cursor", 0L))
+        repeat(6) {
+            OfflineCommentDownloadProgress.advanceReply(job, it + 1L, rows, rows, q, replay = true)
+            assertEquals(0, job.getJSONArray("roots").getJSONObject(0).getInt("noGrowth"))
+        }
+        repeat(3) { OfflineCommentDownloadProgress.advanceReply(job, it + 7L, rows, rows, q) }
+        assertTrue(job.getBoolean("sourceIncomplete"))
+        assertTrue(job.getJSONObject("stalledReplies").has("a"))
+    }
+
+    @Test fun oldPartialCanResumeOnlyOnceFromAProvenCursorWithoutDiscardingTranslations() {
+        val job = prepared().put("sourceNoGrowth",3).put("cursor",40L)
+            .put("stalledReplies",JSONObject().put("a",true))
+        val row = comment("a").copy(replyCount = 3, mediaKnown = true)
+        val page = OfflineCommentData.Snapshot("a","video",1,listOf(row),100,true,false,80L,
+            replyCursors = mapOf("a" to OfflineCommentData.ReplyCursor(60L, true)))
+        val window = OfflineCommentArchive.Window(page,0,null,hasFirstPage=true)
+        val q = OfflineCommentBudget.Quotas(200,20,10)
+        val progress = OfflineCommentDownloadProgress
+        assertTrue(progress.resumeLegacyStall(job, window, q))
+        assertEquals(80L, job.getLong("cursor"))
+        assertEquals(60L, job.getJSONArray("roots").getJSONObject(0).getLong("cursor"))
+        assertFalse(job.getBoolean("rootPhase"))
+        assertTrue(job.getBoolean("translationReady"))
+        assertTrue(job.getBoolean("mediaReady"))
+        assertFalse(job.getBoolean("sourceReady"))
+        assertFalse(job.getBoolean("sourceIncomplete"))
+        assertEquals(2L,job.getLong("sourceRevision"))
+        job.put("sourceNoGrowth",3).put("cursor",40L).put("sourceReady",true).put("state","partial")
+        assertFalse(progress.resumeLegacyStall(job,window,q))
+    }
+
+    @Test fun endedCursorOrOccupiedQuotaNeverStartsAnotherRequest() {
+        val job = prepared().put("sourceNoGrowth",3).put("cursor",40L)
+        val page = OfflineCommentData.Snapshot("a","video",1,listOf(comment("a")),100,true,false,40L)
+        val window = OfflineCommentArchive.Window(page,0,null,hasFirstPage=true)
+        val q = OfflineCommentBudget.Quotas(200,20,10)
+        val progress = OfflineCommentDownloadProgress
+        val original = job.toString()
+        assertFalse(progress.resumeLegacyStall(job,window,q))
+        assertFalse(progress.resumeLegacyStall(job,window.copy(snapshot = page.copy(hasMore = false, nextCursor = 60)),q))
+        assertFalse(progress.resumeLegacyStall(job,window.copy(snapshot = page.copy(nextCursor = 60)),q.copy(comments=1)))
+        assertFalse(progress.resumeLegacyStall(job,window.copy(hasFirstPage=false),q))
+        assertEquals(original,job.toString())
+    }
+
+    @Test fun shortCountsResumeOnlyAnAdvertisedForwardCursorOnce() {
+        val q = OfflineCommentBudget.Quotas(10, 5, 2)
+        val page = OfflineCommentData.Snapshot("a","video",1,listOf(comment("a").copy(mediaKnown=true)),9,true,false,80L)
+        val window = OfflineCommentArchive.Window(page,0,null,hasFirstPage=true,lastMainCursor=60L)
+        val progress = OfflineCommentDownloadProgress
+        fun short() = prepared().put("coverage", Coverage.SHORT_MAIN.name).put("cursor", 20L)
+        for (end in listOf(page.copy(hasMore=false), page.copy(nextCursor=null), page.copy(nextCursor=60L))) {
+            assertFalse(progress.resumeLegacyStall(short(),window.copy(snapshot=end),q))
+        }
+        assertFalse(progress.resumeLegacyStall(short().put("mediaReady",false),window,q))
+        assertFalse(progress.resumeLegacyStall(short().put("translationReady",false),window,q))
+        assertFalse(progress.resumeLegacyStall(short().put("replayChecked",true),window,q))
+        val job = short()
+        assertTrue(progress.resumeLegacyStall(job,window,q))
+        assertEquals(80L,job.getLong("cursor"))
+        assertTrue(job.getBoolean("resumedLegacy"))
+        assertFalse(job.getBoolean("sourceIncomplete"))
+        assertEquals(0,job.getJSONArray("roots").length())
+    }
+
+    @Test fun terminalRepliesStayClosedWhenAnOverlappingMainPageOmitsChildren() {
+        val q = OfflineCommentBudget.Quotas(10, 5, 2)
+        val root = comment("a").copy(replyCount=2,mediaKnown=true)
+        val page = OfflineCommentData.Snapshot("a","video",1,listOf(root),1,false,false)
+        val window = OfflineCommentArchive.Window(page,0,null,hasFirstPage=true,lastReplyCursors=mapOf("a" to 15L))
+        val progress = OfflineCommentDownloadProgress
+        val index = q.indexReplies(page.rows)
+        fun saved(next: Long?, more: Boolean=true) = window.copy(snapshot=page.copy(
+            replyCursors=mapOf("a" to OfflineCommentData.ReplyCursor(next,more))))
+        assertEquals(0L,progress.replyStart(window,root,index))
+        assertNull(progress.replyStart(window,root.copy(replyCount=0),index))
+        assertNull(progress.replyStart(saved(null),root,index))
+        assertNull(progress.replyStart(saved(16,false),root,index))
+        assertNull(progress.replyStart(saved(15),root,index))
+        assertNull(progress.replyStart(saved(16),root,q.copy(replies=0).indexReplies(page.rows)))
+        assertEquals(16L,progress.replyStart(saved(16),root,index))
+        val job = prepared().put("coverage",Coverage.SHORT_REPLIES.name)
+        assertFalse(progress.resumeLegacyStall(job,window,q))
+        assertTrue(progress.resumeLegacyStall(job,saved(16),q))
+        assertTrue(job.getBoolean("rootPhase"))
+        assertEquals(16L,job.getJSONArray("roots").getJSONObject(0).getLong("cursor"))
+    }
+
+    @Test fun recoveryAndTerminalCountsAreDisjointAndExcludeWorkInProgress() {
+        fun state(c: Coverage) = prepared().put("coverage",c.name)
+        val rows = listOf(state(Coverage.SHORT_MAIN).put("mainEnded",true), state(Coverage.SHORT_MAIN),
+            state(Coverage.STALLED).put("sourceNoGrowth",3).put("stalledReplies",JSONObject().put("a",true)),
+            state(Coverage.STALLED).put("stalledReplies",JSONObject().put("a",true)),
+            state(Coverage.SHORT_MAIN).put("mainEnded",true).put("sourceReady",false).put("resumedLegacy",true))
+        val report = android.os.Bundle()
+        OfflineCommentJobStore.report(report,rows,1)
+        assertEquals(2,report.getInt("shortMain"))
+        assertEquals(1,report.getInt("mainEnded"))
+        assertEquals(1,report.getInt("stalledMain"))
+        assertEquals(1,report.getInt("stalledRepliesOnly"))
+        assertEquals(2,report.getInt("stalled"))
+        assertEquals(1,report.getInt("resumedLegacy"))
+        assertEquals(4,report.getInt("preparedPartial"))
+    }
+
+    @Test fun lastRepairContinuesOnlyAnUnfinishedUnblockedMainStream() {
+        val progress = OfflineCommentDownloadProgress
+        val q = OfflineCommentBudget.Quotas(3,2,2)
+        val page = OfflineCommentData.Snapshot("a","video",1,listOf(comment("a")),4,true,false,60)
+        val window = OfflineCommentArchive.Window(page,0,null,hasFirstPage=true,lastMainCursor=40)
+        val result = OfflineCommentArchive.Inspection(window,null)
+        val job = row().put("rootPhase",true).put("sourceIncomplete",true)
+        progress.resumeRepairedMain(job,result.copy(missing=OfflineCommentArchive.Page(20,"")),q)
+        assertTrue(job.getBoolean("rootPhase"))
+        progress.resumeRepairedMain(job,result,q.copy(comments=1))
+        assertTrue(job.getBoolean("rootPhase"))
+        progress.resumeRepairedMain(job.put("sourceNoGrowth",3),result,q)
+        assertTrue(job.getBoolean("rootPhase"))
+        progress.resumeRepairedMain(job.put("sourceNoGrowth",0),result,q)
+        assertFalse(job.getBoolean("rootPhase"))
+        assertFalse(job.getBoolean("sourceIncomplete"))
+        assertEquals(60L, job.getLong("cursor"))
+    }
+
+    @Test fun blockedCursorClosesOnlyTheBadThreadAndPersistsUntilQuotaReset() {
+        val progress = OfflineCommentDownloadProgress
+        val q = OfflineCommentBudget.Quotas(3,3,2)
+        val store = OfflineCommentJobStore(prefs())
+        val job = row().put("rootPhase", true).put("mainCursorBlocked",true)
+        val roots = job.getJSONArray("roots")
+        roots.put(JSONObject().put("id","a")).put(JSONObject().put("id","b"))
+        val rows = listOf(comment("a"),comment("b"))
+        progress.advanceReply(job,null,rows,rows,q,replay=true,blocked=true)
+        assertTrue(job.getJSONObject("stalledReplies").has("a"))
+        assertEquals("b",job.getJSONArray("roots").getJSONObject(0).getString("id"))
+        assertTrue(store.put("blocked",row()))
+        assertTrue(store.commitPage("blocked",job,false,false) {})
+        val restored = store.get("blocked")!!
+        assertTrue(progress.mainStalled(restored))
+        assertEquals(0, restored.optInt("sourceNoGrowth"))
+        assertTrue(OfflineCommentJobStore.repairSource(restored,3,true,q))
+        assertFalse(progress.mainStalled(restored))
+    }
+
+    @Test fun terminalComparisonsKeepPartialCountsAndClearStaleState() {
+        val progress = OfflineCommentDownloadProgress
+        val base = OfflineCommentData.Snapshot("a","video",1,
+            listOf(comment("one"), comment("two").copy(parentId = "one", depth = 1)),5,false,false,null)
+        val window = OfflineCommentArchive.Window(base,0,null,hasFirstPage=true)
+        fun end(n: Long?) = prepared().also { progress.recordCoverage(it, Coverage.SHORT_MAIN, window.copy(lastMainTotal=n)) }
+        val rows = listOf(end(1),end(2),end(4),end(null),end(1).put("mediaReady",false),end(10))
+        val report = android.os.Bundle()
+        OfflineCommentJobStore.report(report,rows,1L)
+        assertEquals(5, report.getInt("mainEnded"))
+        for (field in listOf("endedLowerTotal","endedWithReplies","endedBelowTotal")) assertEquals(1,report.getInt(field))
+        assertEquals(0, report.getInt("ready"))
+        assertEquals(5, report.getInt("preparedPartial"))
+        progress.recordCoverage(rows.first(),Coverage.FULL,window)
+        assertFalse(rows.first().getBoolean("mainEnded"))
+        assertFalse(rows.first().has("endComparison"))
+        assertTrue(progress.showMainGap(base.copy(total=2),1,20))
+        assertFalse(progress.showMainGap(base.copy(hasMore=true),1,20))
+        assertFalse(progress.showMainGap(base,1,1))
+        assertFalse(progress.showMainGap(base.copy(total=1),1,20))
+    }
+
+    @Test fun commitAndFinishPreserveOnlyCurrentEndComparison() {
+        val jobs = OfflineCommentJobStore(prefs())
+        val job = row().put("rootPhase",true).put("mainEnded",true)
+            .put("endComparison","below").put("coverage",Coverage.SHORT_MAIN.name)
+        assertTrue(jobs.put("end",job))
+        assertTrue(jobs.commitPage("end",job,false,false) {})
+        val current = jobs.get("end")!!
+        assertEquals("below",current.getString("endComparison"))
+        current.put("endComparison","lower")
+        assertTrue(jobs.finishSource("end",current,false,false))
+        assertEquals("lower",jobs.get("end")!!.getString("endComparison"))
+        current.remove("endComparison")
+        assertTrue(jobs.finishSource("end",current,false,false))
+        assertFalse(jobs.get("end")!!.has("endComparison"))
+    }
+
+
+    @Test fun languageChangesResetRotationWithoutChangingOtherLaneBackoff() {
+        val jobs = OfflineCommentJobStore(prefs())
+        assertTrue(jobs.put("language",row().put("target","en").put("translationAttempts",4).put("translationOffset",7)
+            .put("translationRetryAt",505L).put("sourceRetryAt",900L).put("mediaRetryAt",980L)))
+        jobs.updateTarget("a","en")
+        assertEquals(4,jobs.get("language")!!.getInt("translationAttempts"))
+        val previous = jobs.get("language")!!
+        jobs.updateTarget("a","zh-hans")
+        assertFalse(jobs.finishTranslation("language", 0L, 1L, "en"))
+        assertFalse(jobs.translationProgress("language", previous))
+        assertFalse(jobs.translationFailed("language", previous, "stale", 100L))
+        val current=jobs.get("language")!!
+        assertEquals(0,current.getInt("translationAttempts"))
+        assertEquals(0,current.getInt("translationOffset"))
+        assertEquals(0L,current.getLong("translationRetryAt"))
+        assertEquals(900L,current.getLong("sourceRetryAt"))
+        assertEquals(980L,current.getLong("mediaRetryAt"))
+        assertFalse(current.getBoolean("translationReady"))
+    }
 }

@@ -238,6 +238,7 @@ class TokiModule : XposedModule() {
             "ImmersiveFullScreenHook" -> ImmersiveFullScreenHook.init(this, loader)
             "LiveSwipeLockHook" -> LiveSwipeLockHook.init(this, loader)
             "HdrPlaybackHook" -> HdrPlaybackHook.init(this, loader)
+            "VideoLoudnessHook" -> VideoLoudnessHook.init(this, loader)
             "HoldSpeedGestureHook" -> HoldSpeedGestureHook.init(this, loader)
             "AutoScrollHook" -> AutoScrollHook.init(this, loader)
             "DownloadHook" -> DownloadHook.init(this, loader)
@@ -286,6 +287,14 @@ class TokiModule : XposedModule() {
                     application?.let { refreshConfiguration(it) }
                 }
                 scheduleLiveActivation()
+            }
+        }
+        // Capture dry stereo levels and measurements before the first live toggle.
+        if (processName == param.packageName && HookRuntime.scope("VideoLoudnessHook").active) {
+            if ("VideoLoudnessHook" !in installed) install("VideoLoudnessHook", param.classLoader)
+            if ("VideoLoudnessHook" in installed && "VideoLoudnessHook" !in plan.features) {
+                check(plan.admitLive("VideoLoudnessHook"))
+                ConfigClient.refreshHostSession()
             }
         }
         // Observe main-feed roots while the switch is off: a later toggle can update already-known current views.

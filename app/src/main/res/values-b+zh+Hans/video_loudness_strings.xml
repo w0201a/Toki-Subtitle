@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_loudness_section">视频音量</string>
+    <string name="video_loudness_title">平衡视频响度</string>
+    <string name="video_loudness_summary">Toki 根据每条视频的响度独立调节当前及预加载视频。缺少响度数据时保留原音量，不改变系统音量。</string>
+</resources>

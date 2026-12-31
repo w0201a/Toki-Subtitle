@@ -175,11 +175,10 @@ fun MainAppScreen() {
                     }
                     Text(stringResource(if (current == ManagerPage.FEATURES) R.string.page_features else current.title),
                         Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleLarge)
-                    if (current == ManagerPage.HOME) {
-                        val context = LocalContext.current
-                        AppUpdateSection(onOpenUrl = { openBrowserUrl(context, it) },
-                            showLabel = showUpdateLabel)
-                    }
+                    // Keep the foreground observer mounted across navigation. Only Home has the entry.
+                    val context = LocalContext.current
+                    AppUpdateSection(onOpenUrl = { openBrowserUrl(context, it) },
+                        showLabel = showUpdateLabel, showEntry = current == ManagerPage.HOME)
                     if (!wide && current != ManagerPage.LANGUAGE) IconButton(onClick = { secondary = ManagerPage.LANGUAGE }) {
                         Icon(Icons.Outlined.Language, stringResource(R.string.language_title))
                     }

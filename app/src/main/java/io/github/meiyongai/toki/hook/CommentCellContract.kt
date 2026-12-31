@@ -42,7 +42,28 @@ internal class CommentCellContract(loader: ClassLoader, comment: Class<*>,
         val view = body.get(cell) as? TextView ?: return false
         return view.visibility == View.VISIBLE && !view.text.isNullOrBlank()
     }
-    fun showing(cell: Any, text: String): Boolean = (body.get(cell) as? TextView)?.text?.toString() == text
+    // 47.6.3 X.0F8I keeps the full and collapsed renderings separately. Do not
+    // infer ownership from a common prefix, localized expand text or an ellipsis.
+    private val folded = runCatching {
+        val type = loader.loadClass("X.0F8I")
+        val collapsed = type.getDeclaredMethod("getCollapsed").apply { check(returnType == Boolean::class.javaPrimitiveType) }
+        val full = type.getDeclaredMethod("getOriginalText").apply { check(returnType == CharSequence::class.java) }
+        val short = type.getDeclaredField("LLLLII").apply {
+            check(this.type == CharSequence::class.java && !Modifier.isStatic(modifiers))
+            isAccessible = true
+        }
+        fun matches(view: TextView, expected: String, visible: String): Boolean =
+            type.isInstance(view) && collapsed.invoke(view) == true &&
+                short.get(view)?.toString() == visible && full.invoke(view)?.toString() == expected
+        ::matches
+    }.getOrNull()
+
+    fun showing(cell: Any, text: String): Boolean {
+        val view = body.get(cell) as? TextView ?: return false
+        val visible = view.text?.toString() ?: return false
+        if (visible == text) return true
+        return visible.isNotBlank() && folded?.invoke(view, text, visible) == true
+    }
     fun video(cell: Any): String? = video.invoke(cell)?.let { aid.invoke(it) as? String }
 
     private val markers = WeakHashMap<Any, CommentTranslationBadge>()
@@ -52,7 +73,7 @@ internal class CommentCellContract(loader: ClassLoader, comment: Class<*>,
     private fun mark(cell: Any, text: String?, translated: Boolean) {
         val old = markers[cell]
         val view = if (text == null) null else body.get(cell) as? TextView
-        if (view != null && view.visibility == View.VISIBLE && view.text?.toString() == text) {
+        if (view != null && view.visibility == View.VISIBLE && text != null && showing(cell, text)) {
             if (old?.attachedTo(view) == true && old.translated == translated) return
             old?.detach()
             markers.remove(cell)
@@ -83,11 +104,11 @@ internal class CommentCellContract(loader: ClassLoader, comment: Class<*>,
         val view = body.get(cell) as? TextView ?: return false
         val visible = view.text?.toString() ?: return false
         if (visible.isBlank() || view.visibility != View.VISIBLE) return false
-        if (previous != null && visible != previous) return false
+        if (previous != null && !showing(cell, previous)) return false
         if (text == null) {
             restore.invoke(cell, null as Any?)
         } else {
-            if (visible == text) return false
+            if (showing(cell, text)) return false
             // Native translated-text path. The true flag skips original-language span offsets.
             draw.invoke(null, cell, text, null, true, 0)
         }

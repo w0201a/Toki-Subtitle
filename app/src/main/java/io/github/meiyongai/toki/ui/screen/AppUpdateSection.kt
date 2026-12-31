@@ -40,7 +40,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import android.app.Activity
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
+import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
@@ -94,15 +103,43 @@ internal class HomeUpdateEntry(installed: ReleaseVersion, candidate: AppRelease?
     val label = "v${available?.version ?: installed}"
 }
 
+/** Keep one automatic request through configuration changes, including a network call still in flight. */
+internal class UpdateVisit : ViewModel() {
+    private var work: Deferred<Pair<UpdateEngine, UpdateResult>>? = null
+    private var delivered = false
+    fun entered() = work != null
+    suspend fun poll(engine: UpdateEngine): Pair<UpdateEngine, UpdateResult>? {
+        if (delivered) return null
+        val request = work ?: viewModelScope.async(Dispatchers.IO) {
+            val current = engine.forVisit()
+            current to current.check(false)
+        }
+            .also { work = it }
+        val result = request.await()
+        return result.takeIf { work === request && !delivered }
+    }
+    fun delivered() { delivered = true }
+    fun leave() {
+        work?.cancel()
+        work = null
+        delivered = false
+    }
+}
+
 /** The standalone home toolbar keeps automatic checks active even when the panel is closed. */
 @Composable
-internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine? = null, showLabel: Boolean = true) {
+internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine? = null, showLabel: Boolean = true,
+    showEntry: Boolean = true) {
     val context = LocalContext.current
     val strings = context.resources
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val owner = LocalLifecycleOwner.current
+    val lifecycle = owner.lifecycle
+    val visit = remember(owner) { ViewModelProvider(owner as ViewModelStoreOwner)[UpdateVisit::class.java] }
     val updater = remember(engine, context.applicationContext) { engine ?: UpdatePreferences.engine(context, BuildConfig.VERSION_NAME) }
     val scope = rememberCoroutineScope()
     var checking by remember { mutableStateOf(false) }
+    var ignoring by remember { mutableStateOf(false) }
+    var ignoreFailed by remember { mutableStateOf(false) }
     var panelOpen by rememberSaveable { mutableStateOf(false) }
     var feedback by rememberSaveable { mutableStateOf<Int?>(null) }
     var availableJson by rememberSaveable { mutableStateOf<String?>(null) }
@@ -114,15 +151,19 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
     val available = home.available
 
     suspend fun check(manual: Boolean) {
-        if (checking) return
+        if (checking || ignoring) return
         checking = true
         if (manual) feedback = null
         try {
-            when (val result = withContext(Dispatchers.IO) { updater.check(manual) }) {
+            val (origin, result) = if (manual) updater to withContext(Dispatchers.IO) { updater.check(true) }
+                else visit.poll(updater) ?: return
+            when (result) {
                 is UpdateResult.Available -> {
                     lifecycle.withResumed { Unit }
-                    if (withContext(Dispatchers.IO) { updater.claimNotice(result.release, manual) }) {
+                    if (withContext(Dispatchers.IO) { origin.claimNotice(result.release, manual) }) {
                         availableJson = result.release.encode()
+                        feedback = null
+                        ignoreFailed = false
                         noticeOpen = true
                     } else if (manual) {
                         availableJson = null
@@ -136,13 +177,37 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
                     if (manual) feedback = if (result == UpdateResult.UpToDate) R.string.app_update_latest
                         else R.string.app_update_failed
                 }
-                UpdateResult.Busy, UpdateResult.NotDue -> Unit
+                UpdateResult.NotDue -> {
+                    availableJson = null
+                    noticeOpen = false
+                }
+                UpdateResult.Busy -> if (manual) feedback = R.string.app_update_failed
             }
+            if (!manual) visit.delivered()
         } finally { checking = false }
     }
 
+    DisposableEffect(owner, visit) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && (owner as? Activity)?.isChangingConfigurations != true) {
+                visit.leave()
+                noticeOpen = false
+                availableJson = null
+                ignoreFailed = false
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
     LaunchedEffect(lifecycle, updater) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        // An interruption that only pauses the activity is still the same visit.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            if (!visit.entered()) {
+                // A saved window may predate a choice made in the other app.
+                noticeOpen = false
+                availableJson = null
+            }
+            lifecycle.withResumed { Unit }
             check(manual = false)
             awaitCancellation()
         }
@@ -154,7 +219,7 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
     val expanded = showLabel && home.label.length <= 12 && LocalDensity.current.fontScale <= 1.15f
     val openPanel = { panelOpen = true }
     val padding = PaddingValues(horizontal = 10.dp)
-    if (available == null) {
+    if (showEntry && available == null) {
         if (expanded) {
             TextButton(onClick = openPanel, modifier = entry, contentPadding = padding) {
                 Text(home.label, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,14 +228,14 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
         } else {
             IconButton(onClick = openPanel, modifier = entry) { Icon(Icons.Outlined.Info, null) }
         }
-    } else if (expanded) {
+    } else if (showEntry && expanded) {
         FilledTonalButton(onClick = openPanel, modifier = entry,
             shape = MaterialTheme.shapes.medium, contentPadding = padding) {
             Icon(Icons.Outlined.SystemUpdate, null, Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
             Text(home.label, style = MaterialTheme.typography.labelLarge, maxLines = 1)
         }
-    } else {
+    } else if (showEntry) {
         FilledTonalIconButton(onClick = openPanel, modifier = entry) {
             Icon(Icons.Outlined.SystemUpdate, null)
         }
@@ -178,7 +243,22 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
     if (noticeOpen && available != null) {
         ReleaseNotesDialog(requireNotNull(newVersion),
             available.notes.ifBlank { strings.getString(R.string.app_update_notes_empty) },
-            onDismiss = { noticeOpen = false },
+            onDismiss = { ignoreFailed = false; noticeOpen = false },
+            ignoring = ignoring, ignoreFailed = ignoreFailed, checking = checking,
+            onIgnore = {
+                if (!ignoring && !checking) {
+                    ignoring = true
+                    scope.launch {
+                        try {
+                            ignoreFailed = !withContext(Dispatchers.IO) { updater.ignore(available) }
+                            if (!ignoreFailed) {
+                                availableJson = null
+                                noticeOpen = false
+                            }
+                        } finally { ignoring = false }
+                    }
+                }
+            },
             onOpen = { onOpenUrl(available.pageUrl) })
     } else if (currentNotes) {
         ReleaseNotesDialog("${BuildConfig.VERSION_NAME} · ${strings.getString(R.string.app_update_current_notes)}",
@@ -221,18 +301,30 @@ internal fun AppUpdateSection(onOpenUrl: (String) -> Unit, engine: UpdateEngine?
 }
 
 @Composable
-private fun ReleaseNotesDialog(title: String, notes: String, onDismiss: () -> Unit, onOpen: (() -> Unit)? = null) {
+private fun ReleaseNotesDialog(title: String, notes: String, onDismiss: () -> Unit, onOpen: (() -> Unit)? = null,
+    onIgnore: (() -> Unit)? = null, ignoring: Boolean = false, ignoreFailed: Boolean = false, checking: Boolean = false) {
     val strings = LocalContext.current.resources
-    AlertDialog(onDismissRequest = onDismiss,
+    AlertDialog(onDismissRequest = { if (!ignoring) onDismiss() },
         title = { Text(title) },
         text = { Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+            if (onIgnore != null) {
+                TextButton(onClick = onIgnore, enabled = !ignoring && !checking,
+                    modifier = Modifier.fillMaxWidth().testTag("ignore-update-version")) {
+                    Text(strings.getString(R.string.app_update_ignore))
+                }
+                if (ignoreFailed) Text(strings.getString(R.string.app_update_ignore_failed),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
             Text(strings.getString(R.string.app_update_notes), style = MaterialTheme.typography.titleSmall)
             Spacer(Modifier.height(8.dp))
             // Plain text only: remote release notes never become executable HTML or arbitrary links.
             Text(notes, style = MaterialTheme.typography.bodyMedium)
         } },
-        confirmButton = { TextButton(onClick = onOpen ?: onDismiss) {
+        confirmButton = { TextButton(onClick = onOpen ?: onDismiss, enabled = !ignoring) {
             Text(strings.getString(if (onOpen == null) R.string.common_close else R.string.app_update_open))
         } },
-        dismissButton = { if (onOpen != null) TextButton(onClick = onDismiss) { Text(strings.getString(R.string.common_close)) } })
+        dismissButton = { if (onOpen != null) TextButton(onClick = onDismiss, enabled = !ignoring) {
+            Text(strings.getString(R.string.common_close))
+        } })
 }

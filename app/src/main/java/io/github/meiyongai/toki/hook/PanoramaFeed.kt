@@ -44,23 +44,21 @@ internal object PanoramaFeed {
             if (!aweme.isInstance(item)) return null
             val info = aweme.getMethod("getPhotoModeImageInfo").invoke(item) ?: return null
             val url = loader.loadClass("com.ss.android.ugc.aweme.base.model.UrlModel")
-            val getUrls = url.getMethod("getUrlList")
-            fun read(name: String, row: String, vararg fields: String): List<List<String>> {
-                val list = info.javaClass.getMethod(name).invoke(info) as? List<*> ?: return emptyList()
-                if (list.isEmpty()) return emptyList()
-                require(list.size <= 35)
-                val type = loader.loadClass(MODEL + row)
-                val access = fields.map { type.getField(it).apply { check(this.type == url) } }
-                return list.map { entry ->
-                    if (!type.isInstance(entry)) emptyList() else access.flatMap { field ->
-                        val value = field.get(entry) ?: return@flatMap emptyList<String>()
-                        (getUrls.invoke(value) as? List<*>)?.filterIsInstance<String>().orEmpty()
-                    }
-                }
-            }
-            val original = read("getPhotoModeImageList", "PhotoModeImage", "urlModel")
-            val display = read("getImageList", "PhotoModeImageUrlModel", "targetMultiRateImageUrl", "displayImageNoWatermark")
-            Album(item, parts(original, display))
+            val quality = DownloadQuality(url)
+            fun rows(name: String) = (info.javaClass.getMethod(name).invoke(info) as? List<*>).orEmpty()
+            val original = rows("getPhotoModeImageList")
+            val display = rows("getImageList")
+            val count = original.ifEmpty { display }.size
+            require(count in 2..35 && display.size <= 35)
+            val part = loader.loadClass(MODEL + "PhotoModeImage")
+            val image = loader.loadClass(MODEL + "PhotoModeImageUrlModel")
+            val field = part.getField("urlModel").apply { check(type == url) }
+            Album(item, List(count) { i ->
+                val primary = original.getOrNull(i)?.takeIf(part::isInstance)?.let { quality.photo(field.get(it)) }
+                val other = if (display.size == count) display[i]?.takeIf(image::isInstance) else null
+                val options = listOfNotNull(primary) + other?.let(quality::photos).orEmpty()
+                Part(i, sources(DownloadQuality.panorama(options), emptyList<String>()))
+            })
         } catch (_: Exception) { null } catch (_: LinkageError) { null }
     }
 }

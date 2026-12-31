@@ -76,7 +76,7 @@ check('if (persistenceScheduled) flushCache()' in native, "pending snapshot is s
 ui = (JAVA / "ui/screen/LayoutCleanupSection.kt").read_text(encoding="utf-8")
 check("ConfigClient.addStateListener" in ui and "subscription.close()" in ui, "cleanup UI subscribes and disposes configuration listener")
 gradle = read("app/build.gradle.kts")
-check('versionCode = 186' in gradle and 'versionName = "2.1.66"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.66-debug / 186")
+check('versionCode = 200' in gradle and 'versionName = "2.1.80"' in gradle and 'versionNameSuffix = "-debug"' in gradle, "next debug version is 2.1.80-debug / 200")
 for name in ("CaptionCacheCodec.kt", "CaptionCacheStorage.kt", "CaptionTimelineDiskCache.kt"):
     check((JAVA / "hook" / name).is_file(), name + " is present")
 plan = (JAVA / "hook/HostFeaturePlan.kt").read_text(encoding="utf-8")
@@ -129,6 +129,11 @@ danmaku = (JAVA / 'hook/DanmakuEntranceHook.kt').read_text(encoding='utf-8')
 check('DanmakuCreateEntranceAssem' in danmaku and 'DanmakuSwitchAssem' in danmaku and 'candidate === root' in danmaku, 'danmaku cleanup targets verified entrance fields and refuses shared lifecycle roots')
 check('"DanmakuEntranceHook" -> DanmakuEntranceHook.init' in (JAVA / 'hook/TokiModule.kt').read_text(encoding='utf-8') and 'DANMAKU_ENTRANCE(LayoutGroup.SIDE' in (JAVA / 'model/LayoutCleanup.kt').read_text(encoding='utf-8'), 'danmaku entrance has independent settings and host installation wiring')
 hdr_hook = (JAVA / 'hook/HdrPlaybackHook.kt').read_text(encoding='utf-8')
+loudness_hook = (JAVA / 'hook/VideoLoudnessHook.kt').read_text(encoding='utf-8')
+check('VideoLoudnessHook.KEY' in (JAVA / 'ui/screen/DashboardScreen.kt').read_text(encoding='utf-8') and '"VideoLoudnessHook" -> VideoLoudnessHook.init' in (JAVA / 'hook/TokiModule.kt').read_text(encoding='utf-8'), 'loudness connects the dashboard to the shared host installer')
+check(all(k in loudness_hook for k in ('verifyPreload', 'X.04eO', 'LJJIIJZLJL', 'X.04fP', 'scope.bind(', 'scope.playing(', 'scope.volume(', 'scope.configure(', 'scope.prepared(', 'scope::release')) and 'supplySwitch' not in loudness_hook, 'video gain uses observed VOD engine channels, preparation, reuse, release and live settings')
+check(not any(k in loudness_hook for k in ('AudioManager', 'setStreamVolume', 'setVolume(', 'adjustStreamVolume')), 'loudness leaves system volume and mute controls alone')
+check(all('video_loudness_summary' in (ROOT / 'app/src/main/res' / locale / 'video_loudness_strings.xml').read_text(encoding='utf-8') for locale in ('values','values-b+zh+Hans','values-b+zh+Hant')), 'loudness has English and both Chinese scripts')
 check('module.deoptimize(target)' in hdr_hook and 'module.deoptimize(contract.select)' in hdr_hook, 'HDR policy callers are deoptimized so ART cannot silently bypass registered getter hooks')
 check('HdrSelectionContract.verify' in hdr_hook and 'selection.selecting(true)' in hdr_hook and 'selection.gate(chain.proceed() as Boolean)' in hdr_hook, 'HDR outer experiment is overridden only inside the inspected enabled selection call')
 check('nativeOff || disabled' in hdr_hook and 'isForceHdrOff' in hdr_hook, 'HDR disable preserves native off preference and requests native SDR policy rather than relabeling frames')
@@ -471,7 +476,7 @@ for relative, resolver in (('hook/LocaleHook.kt', 'language'), ('hook/TimeZoneHo
     check('EnvironmentRuntimeConfig.' + resolver + '(config)' in source and 'chain.proceed()' in source and 'EnvironmentApplicationStatus.clear' in source, relative + ' uses nullable resolved payloads and restores the downstream path on disable/disposal')
 check('fun reloadDashboard()' in dashboard and 'val current = checkNotNull(ConfigClient.requestedSnapshotOrNull())' in dashboard and 'ConfigClient.addStateListener { value -> if (value != null) reloadDashboard() }' in dashboard and 'subscription.close()' in dashboard and 'Snapshot.withMutableSnapshot' in dashboard, 'dashboard subscribes and reloads one requested snapshot without replacing disconnected values with fake defaults')
 reload_body = dashboard.split('fun reloadDashboard() {', 1)[1].split('    DisposableEffect(context)', 1)[0]
-check(len(re.findall(r'^            [A-Za-z][A-Za-z0-9]* = current\.(?:boolean|string)\(', reload_body, re.M)) == 58, 'dashboard synchronization covers all 58 persisted top-level fields rather than only newly added controls')
+check(len(re.findall(r'^            [A-Za-z][A-Za-z0-9]* = current\.(?:boolean|string)\(', reload_body, re.M)) == 61 and all(s in reload_body for s in ('balanceLoudness = current.boolean(VideoLoudnessHook.KEY)', 'naming = current.boolean(DownloadFileName.ENABLED)', 'fileRule = current.string(DownloadFileName.RULE)')), 'dashboard synchronizes all 61 persisted fields including video loudness and file names')
 check('try { write(values) } catch' in confirmed_edits and 'try { reload() } catch' in confirmed_edits and 'return failure == null' in confirmed_edits, 'confirmed edit helper reloads after failure and refuses success on write/readback failure')
 check('saveValues(CountryCatalog.selection(option))' in dashboard and 'saveValues(CountryCatalog.custom(iso, code, name, onlyCountry))' in dashboard and 'saveValues(mapOf("custom_latitude" to lat, "custom_longitude" to lng))' in dashboard, 'country/carrier and coordinate pairs are saved in one transaction with confirmed dialog closure')
 check('CountryCatalog.search(searchQuery, locale)' in dashboard and 'option.preset?.let' in dashboard and 'region_country_only_hint' in dashboard and 'val finalCode = code.ifBlank' not in dashboard, 'directory and custom settings expose country-only capability and reject fabricated carrier defaults')
@@ -803,6 +808,7 @@ lexical_files = [
     'provider/ConfigSchema.kt', 'provider/ConfigStore.kt', 'provider/ConfigConflictClock.kt',
     'ui/StyledSubtitleTextView.kt', 'ui/screen/SubtitleSettings.kt',
     'hook/CommentStickerDownloadHook.kt', 'hook/StickerImageExporter.kt', 'hook/StickerExportPolicy.kt',
+    'hook/VideoLoudnessHook.kt', 'hook/VideoLoudnessScope.kt',
     'hook/DanmakuEntranceHook.kt', 'hook/HdrPlaybackHook.kt', 'hook/HdrSelectionScope.kt', 'hook/HdrSelectionContract.kt', 'ui/screen/HdrPlaybackSection.kt', 'hook/PhotoIndicatorTargets.kt', 'hook/LayoutCleanupHook.kt', 'hook/LayoutCleanupPolicy.kt', 'model/LayoutCleanup.kt', 'ui/screen/LayoutCleanupSection.kt',
     'hook/SharePanelCleanupHook.kt', 'hook/ShareListBindings.kt', 'model/SharePanelItem.kt', 'ui/screen/SharePanelCleanupSection.kt',
     'hook/AuthorLabelContract.kt', 'hook/AuthorLabelPresentation.kt', 'hook/AuthorLocationLabels.kt', 'hook/QuickCommentCleanupHook.kt',
@@ -855,6 +861,7 @@ for relative in (
     'hook/OfflineExportFixtures.kt', 'hook/OfflineExportCandidatesTest.kt', 'hook/LocalVideoTracksTest.kt', 'hook/LocalVideoRemuxerTest.kt',
     'provider/OperationJournalTest.kt', 'provider/DiagnosticTextTest.kt', 'provider/DiagnosticOverviewTest.kt', 'provider/TrialLogCaptureTest.kt',
     'provider/TrialLogTest.kt',
+    'hook/VideoLoudnessHookTest.kt', 'hook/VideoLoudnessScopeTest.kt',
     'hook/DanmakuEntranceHookTest.kt', 'hook/HdrPlaybackHookTest.kt', 'hook/HdrSelectionScopeTest.kt', 'hook/HdrSelectionCodeGateTest.kt', 'hook/PhotoIndicatorTargetsTest.kt', 'hook/LayoutComponentSelectorTest.kt',
     'hook/EnvironmentLivePlanTest.kt', 'hook/EnvironmentRuntimeConfigTest.kt', 'hook/EnvironmentOverridesTest.kt',
     'hook/TemplateAnchorContractTest.kt', 'hook/TemplateRootBindingsTest.kt', 'hook/TemplateCleanupPlanTest.kt',
@@ -999,6 +1006,19 @@ check('selections[it] == key' in font_resolver and 'worker.execute(it)' in font_
 # Download companion scheduling is independent of playback and keeps UI diagnostics read-only.
 comment_plan = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentWorkPlan.kt')
 comment_jobs = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentJobStore.kt')
+offline_progress = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentDownloadProgress.kt')
+check('replay = page === saved' in download_comments and 'replay -> previous' in offline_progress and
+      'window.lastMainCursor' in offline_progress and 'window.lastReplyCursors' in offline_progress and
+      'job.optBoolean("replayChecked")' in offline_progress and 'resumeLegacyStall(row,' in download_comments,
+      'verified local pages preserve the retry budget and old jobs require forward cursors for a single recovery')
+check(all('putInt("' + key + '"' in comment_jobs for key in ('mainEnded','stalledMain','stalledRepliesOnly','resumedLegacy','endedLowerTotal','endedWithReplies','endedBelowTotal')),
+      'offline recovery reports aggregate terminal and stall counts')
+check('lastMainTotal = last?.total' in durable_comments and 'mainCount < page.total' in offline_progress and
+      download_comments.count('OfflineCommentDownloadProgress.recordCoverage(') == 3 and 'showMainGap(snapshot, top, activeLimit)' in comment_dialog,
+      'terminal comparison uses the last main response without allowing replies to replace missing main rows')
+check('m.opt("cacheLimit") == limit' in durable_comments and 'm.opt("detail") == detail' in durable_comments and
+      'if (missing.isEmpty() && !verifyRoots) continue' in durable_comments,
+      'identical pending checkpoints and already verified metadata avoid repeated archive work')
 comment_ingress = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentIngress.kt')
 comment_failure = read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentRequestFailure.kt')
 comment_status = read('app/src/main/java/io/github/meiyongai/toki/ui/screen/OfflineCommentStatusSection.kt')
@@ -1010,7 +1030,7 @@ check('CommentCoreRollout.selection()' in download_comments and 'CommentCoreRoll
 check('putString("storage", "legacy-v1")' in download_comments and 'report.putBoolean("network", enabled && TranslationNetworkPolicy.hasValidatedInternet())' in download_comments, 'legacy status refreshes connectivity independently of download workers')
 check('fun nextDelay(' in comment_plan and '300_000L' in comment_plan and 'attempts")>=3' not in download_comments, 'future failed jobs retain scheduled wakeups with capped backoff instead of a three-attempt permanent stop')
 check('getCronetInternalErrorCode' in comment_failure and 'getStatusCode' in comment_failure and 'getRequestLog' not in comment_failure and '.message' not in comment_failure, 'comment failure diagnostics extract only safe numeric codes and cause types without request logs or messages')
-check('LaunchedEffect(open, refresh)' in comment_status and 'if (open)' in comment_status and 'HookDiagnostics.request(context)' in comment_status and 'putBundle("offlineComments"' in read('app/src/main/java/io/github/meiyongai/toki/hook/HookRuntime.kt'), 'offline cache progress is available only on explicit settings-dialog queries through existing signed diagnostics')
+check('val observing = open || (downloadEnabled && visible)' in comment_status and 'if (!observing) return@LaunchedEffect' in comment_status and 'HookDiagnostics.requestHost(context, host, runtimeOnly = true)' in comment_status and 'publishedProgress()?.let { putBundle("offlineComments"' in read('app/src/main/java/io/github/meiyongai/toki/hook/HookRuntime.kt'), 'visible offline page requests only already published progress through the lightweight signed runtime channel')
 check('OfflineCommentTranslationBatch.run' in download_comments and 'quotas(account, video) == limits' in download_comments and 'target() == lang' in download_comments and 'translationBatch(' in durable_comments, 'bounded offline batches recheck language and video quotas')
 parallel_ui = read('app/src/main/java/io/github/meiyongai/toki/ui/screen/OfflineVideoSection.kt')
 check('PARALLEL_DOWNLOADS to false' in schema and 'if (it) confirm = true else save(false)' in parallel_ui and 'if (confirm) AlertDialog' in parallel_ui and 'save(true)' in parallel_ui and 'parallel_downloads_warning' in parallel_ui, 'parallel downloads require explicit confirmation with visible effects')
@@ -1138,7 +1158,7 @@ check('!row.translation.isNullOrBlank() && CommentTranslationKey.normalizedTarge
 
 check('"CAPCUT" to 54' in template_contract and '54, 110 -> LayoutElement.ANCHOR_CAPCUT' in read('app/src/main/java/io/github/meiyongai/toki/hook/TemplateAnchorPolicy.kt'), 'explicit CapCut anchors 54 and 110 share the existing independent CapCut category')
 check('CCTemplateAreaAssem' in template_contract and 'findViewById(2131367119)' in template_contract and 'TemplateRootBindings.Snapshot(view, owner, owner, true, LayoutElement.ANCHOR_CAPCUT)' in template_contract, 'dedicated CapCut-area cleanup binds only its checked child, never its player container')
-check('standardComponent(load(name)' in template_contract and 'anchorKey.invoke(it) == componentKey' in template_contract and 'singleOrNull()' in template_contract and 'renderer.getDeclaredField("LJIIJ")' in template_contract, 'standardized component cleanup requires a unique anchor matching its renderer component key and current video instead of hiding shared class families')
+check('standardComponent(type, load("X.1Qa6")' in template_contract and 'val type = load(name)' in template_contract and 'anchorKey.invoke(it) == componentKey' in template_contract and 'singleOrNull()' in template_contract and 'renderer.getDeclaredField("LJIIJ")' in template_contract, 'standardized component cleanup requires a unique anchor matching its renderer component key and current video instead of hiding shared class families')
 
 check('legacyCoordinator(load("X.0B4Q")' in template_contract and 'candidates?.singleOrNull()' in template_contract, 'legacy anchor rendering only hides a verified single business anchor and refuses shared multi-anchor areas')
 
@@ -1167,7 +1187,7 @@ check('sheet.feedback(message, busy)' in rich_dialog and 'tag = "cache-action-pr
 check('OfflineCommentStreamPlan.next(' in rich_dialog and 'nextPage.setOnClickListener' in rich_dialog and 'actions.beginLocal()' in rich_dialog, 'network continuation is an explicit bounded stream plan with independent reply cursors, not a visible next-page control')
 check('normalizeReplyPage(page, root)' in durable_comments and 'CommentSnapshotCodec.encode(durable)' in durable_comments, 'server reply roots are persisted and same-source rich metadata remains intact across reopen')
 
-check('fun indexReplies(' in rich_budget and 'replyIndex.directCount(candidate.id)' in download_comments and 'limits.indexReplies(after)' in download_comments and 'replies.directCount(row.id)' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentStreamPlan.kt'), 'fixed comment selections count direct and nested replies once before scanning roots')
+check('fun indexReplies(' in rich_budget and 'replyStart(inspection.window, candidate, replyIndex)' in download_comments and 'index.directCount(row.id)' in offline_progress and 'index.acceptsReplies(row.id)' in offline_progress and 'replyStart(result.window, row, updated)' in download_comments and 'limits.indexReplies(after)' in download_comments and 'replies.directCount(row.id)' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentStreamPlan.kt'), 'fixed comment selections count direct and nested replies once before scanning roots')
 check('data class Quotas' in rich_budget and 'fun mergeScoped' in rich_budget and 'val rootFull = quotas.rootCount' in read('app/src/main/java/io/github/meiyongai/toki/hook/OfflineCommentStreamPlan.kt'), 'root comments and replies have independent counters with per-thread caps in reading and continuation')
 check('offline_comment_reply_limit' in schema and 'offline_comment_thread_reply_limit' in schema and 'fun replies(context: Context' in rich_limit, 'reply total and per-comment quotas are validated saved settings with visible editing controls')
 
@@ -1282,12 +1302,12 @@ check('fun connect(acquire: () -> SharedPreferences): Boolean' in read("app/src/
 
 # Production release update policy; actual tests and artifact signing remain separate gates.
 update_engine = read("app/src/main/java/io/github/meiyongai/toki/update/UpdateEngine.kt")
-check('plusMonths(1)' in update_engine and update_engine.index('store.write(state.copy(nextAutomaticAt') < update_engine.index('source.latest()'), "monthly update attempt is persisted before networking, including failed checks")
-check('state.notified' in update_engine and 'fun claimNotice(' in update_engine and 'AtomicBoolean' in update_engine, "update notices are version-deduplicated with a single in-flight check")
+check('plusMonths(' not in update_engine and 'source.latest()' in update_engine and 'nextAutomaticAt = 0' in update_engine, "every foreground entry checks for updates without a monthly throttle")
+check('!manual && state.ignored == newer.version' in update_engine and 'fun claimNotice(' in update_engine and 'fun ignoreVersion(' in update_engine and 'AtomicBoolean' in update_engine, "only an explicit version choice mutes automatic notices; one check per engine at a time")
 update_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/AppUpdateSection.kt")
-check('if (current == ManagerPage.HOME)' in ui_main and ui_main.count('AppUpdateSection(') == 1 and 'AppUpdateSection(' not in ui_home and 'VERSION_CODE' not in ui_home and 'home-updates' in update_ui and 'installed-version' in update_ui and 'manual-update-check' in update_ui and 'current-release-notes' in update_ui, "one Home header action exposes installed version, check and release notes")
+check('showEntry = current == ManagerPage.HOME' in ui_main and ui_main.count('AppUpdateSection(') == 1 and 'AppUpdateSection(' not in ui_home and 'VERSION_CODE' not in ui_home and 'home-updates' in update_ui and 'installed-version' in update_ui and 'manual-update-check' in update_ui and 'current-release-notes' in update_ui, "one Home header action exposes installed version, check and release notes")
 check('home-diagnostics' in log_ui and 'diagnostics-details' in log_ui and 'if (panelOpen) AlertDialog' in log_ui and log_ui.index('home-diagnostics') < log_ui.index('if (panelOpen) AlertDialog') < log_ui.index('diagnostics-details'), "diagnostics stay collapsed until the single Home row opens the details dialog")
-check('repeatOnLifecycle(Lifecycle.State.RESUMED)' in update_ui and 'if (manual) feedback' in update_ui and 'withContext(Dispatchers.IO)' in update_ui, "standalone foreground update checks are background-threaded and automatic empty/error results are silent")
+check('repeatOnLifecycle(Lifecycle.State.STARTED)' in update_ui and 'if (manual) feedback' in update_ui and 'withContext(Dispatchers.IO)' in update_ui, "standalone foreground update checks are background-threaded and automatic empty/error results are silent")
 permission_ui = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissions.kt")
 permission_policy = read("app/src/main/java/io/github/meiyongai/toki/ui/screen/HostPermissionPolicy.kt")
 check('PermissionNotice(access' in ui_home and 'if (!access.visible) return' in update_ui and
@@ -1310,7 +1330,14 @@ for locale, launch, injection in (
           and not any(term in notice['toki_current_changes'] for term in ('Root', 'ADB', 'Shizuku')),
           locale + ' separates control permissions and module status with neutral release notes')
 check('releases/latest' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt") and 'instanceFollowRedirects = false' in read("app/src/main/java/io/github/meiyongai/toki/update/GitHubReleaseSource.kt"), "release metadata is bounded HTTPS from the official stable endpoint without redirect-following")
-check('monthlyScheduleUsesCalendarMonths' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt") and 'sameNewVersionCanPromptAutomaticallyOnlyOnce' in read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt"), "update regression covers calendar scheduling and persistent one-time notices")
+update_tests = read("app/src/test/java/io/github/meiyongai/toki/update/UpdateEngineTest.kt")
+check('everyOpening' in update_tests and 'ignoreOnlyThisVersion' in update_tests and 'ignore-update-version' in update_ui, "per-opening updates and explicit version choice have regression coverage")
+update_host = read("app/src/main/java/io/github/meiyongai/toki/hook/HostUpdateNotice.kt")
+update_entry = read("app/src/main/java/io/github/meiyongai/toki/hook/HostSettingsEntry.kt")
+check(all('HostUpdateNotice.' + event + '(activity)' in update_entry for event in ('start', 'resume', 'pause', 'stop')) and 'foreground.accepts(ticket)' in update_host and 'UpdateBridge.CHECK' in update_host and 'UpdateBridge.IGNORE' in update_host, "TikTok lifecycle and manager share version checks and ignore calls")
+for folder in (ROOT / "app/src/main/res").glob("values*/app_update_strings.xml"):
+    labels = dict(catalog(folder))
+    assert all(labels.get(name) for name in ('app_update_ignore','app_update_ignore_failed','app_update_policy')) and 'TikTok' in labels['app_update_policy'], folder
 
 # Pinned maintainer AIDL and separate companion/module API contracts.
 check('aidl = true' in gradle and 'boolean requestPush();' in read("app/src/main/aidl/org/lsposed/lspatch/IXposedServicePull.aidl"), "maintainer v1.2 companion pull AIDL is generated in the Toki client build")
@@ -1324,7 +1351,7 @@ check('"VideoTranslateHook" -> snapshot.boolean(OfflineVideoHook.KEY)' in plan, 
 check('onGuideVerified()' in page_gate and 'matched.containsAll(guide)' in page_gate and 'repostGuide.configure(guideReady, enabled)' in page_hook, 'guide requests require the verified component and the explicit selection')
 check('save(guide, it)' in page_ui and 'save(item, it)' in page_ui and page_ui.count('ConfigClient.putBoolean(') == 1, 'the direct and grouped controls use the same setting writer')
 
-check('runWindow(batch, 4)' in download_comments and 'turn.number < maxTurns' in comment_plan and 'queue.addLast' in comment_plan, 'legacy continuation turns rejoin the tail and remain bounded')
+check('runWindow(batch, turnsPerItem)' in download_comments and 'batch.size >= OfflineCommentWorkPlan.BATCH_SIZE * 2' in download_comments and 'turn.number < maxTurns' in comment_plan and 'queue.addLast' in comment_plan, 'legacy continuation turns rejoin the tail and remain bounded')
 check('media_ready=MIN(media_total,media_ready+1)' in v3_repo and 'reconcile(' not in v3_repo.split('fun commitMedia(',1)[1].split('fun fail(',1)[0], 'media completion does not rebuild the video or unrelated pending tasks')
 
 check('fun retryBody(' in auto_session and 'attempt >= RETRY_MS.size' in auto_session and auto_session.count('return retryBody(binding, attempt)') >= 3, 'nonempty stale bodies have bounded redraws for translations and explicit original choices')
@@ -1339,7 +1366,7 @@ check('backfill(videos' in stored_scan and 'remoteAvailable()' not in stored_sca
 
 dash_contract = (JAVA / 'hook/HdrSelectionContract.kt').read_text(encoding='utf8')
 check('getDashBitRate' in dash_contract and 'getProperBitrateForDash' in dash_contract and 'HdrSelectionContract.verifyDash' in hdr_hook, 'DASH selectors and video rate getter require a separate verified implementation')
-check('scope.selectingDash(enabled, chain.args[0])' in hdr_hook and 'call.candidates(chain.thisObject, native, contract::hdrType)' in hdr_hook, 'DASH candidate copies are limited to the current synchronous video selection')
+check('scope.selectingDash(enabled, source)' in hdr_hook and 'if (receiver) chain.thisObject else chain.args[0]' in hdr_hook and 'call.candidates(chain.thisObject, native, contract::hdrType)' in hdr_hook, 'DASH candidate copies are limited to the current synchronous video selection')
 check(all(name not in dash_contract for name in ['getAudioBitrate', 'setHitDashVideoBitrate', 'getRawBitRate', 'setHdrType']), 'DASH filtering leaves audio, cached hits, raw data and color flags under player control')
 
 policy_hook = hdr_hook.split('module.trackHook(FEATURE, target)', 1)[1].split('module.trackHook(FEATURE, contract.gate)', 1)[0]
@@ -1353,3 +1380,21 @@ media_turn = download_comments.split('fun mediaRow(', 1)[1].split('fun failed(',
 check(media_turn.count('OfflineCommentArchive.scoped(') == 1 and 'OfflineCommentArchive.mediaTurn(' in media_turn and
       'OfflineCommentArchive.mediaReady(' not in media_turn and 'turn.ready' in media_turn and 'quotas(account, video) != limits' in media_turn,
       'media scheduling reuses one scoped selection and validates quotas before completion')
+
+panorama_binding = (JAVA / 'hook/PanoramaSaveBinding.kt').read_text(encoding='utf8')
+check('optional("X.0POC")' in panorama_menu and 'optional("X.0POB")' in panorama_menu and 'it.superclass == base' in panorama_binding, '47.6.3 wrapped native saves use the verified delegate only')
+check('enable.invoke(entry) == true' in panorama_binding and 'enable.invoke(target) == true' in panorama_binding and 'binding.enabled()' in panorama_menu, 'panorama respects both native availability checks at render and click')
+check('previous.post !== candidate.post' in panorama_binding and 'previous.activity !== candidate.activity' in panorama_binding and 'delegate(entry) === target' in panorama_binding, 'panorama never mixes different posts or screens')
+
+check('standardSlot(type, name.endsWith(".FcpStandardButtonAssem")' in template_contract and 'businessKey.invoke(owner) != key' in template_contract and 'view.id != 2131390548' in template_contract and 'anchorKey.invoke(it) == key' in template_contract and 'cursor !== root' in template_contract, 'button and tag use the matched business slot and dedicated child only')
+repost_guide = (JAVA / 'hook/VideoRepostGuide.kt').read_text(encoding='utf8')
+check('promptOn(info)' in repost_guide and 'promptOn(page)' in repost_guide and 'type(it) == "X.0Oi8"' in repost_guide, 'static and scrolling repost prompts use the same exclusive prompt check')
+
+check('installDash(module, loader, contract, selection)' in hdr_hook and 'installRates(module, FEATURE, contract.rates, contract, selection)' in hdr_hook and hdr_hook.count('HdrSelectionScope()') == 1, 'DASH selectors can also narrow the ordinary video list in the same scope')
+check('if (call.candidatesOnly) return@intercept native' in policy_hook and 'if (value.candidatesOnly) return native' in read('app/src/main/java/io/github/meiyongai/toki/hook/HdrSelectionScope.kt'), 'direct and model selection cannot change the native experiment or policy')
+check(all(s in dash_contract for s in ['"X.0I3P"', '"X.0I3O"', '"classes9.dex"', '"setBitRate"']) and 'verifyBuilders(' in hdr_hook and 'arrayOf(model, selected, chain.args[2])' in hdr_hook, 'verified DASH builders preserve audio and select video before gear deduplication')
+check('call.temporaryWrite(chain.thisObject, chain.args[0])' in hdr_hook and 'call.ordinaryRead(' in hdr_hook and 'value[it] === expected[it]' in read('app/src/main/java/io/github/meiyongai/toki/hook/HdrSelectionScope.kt'), 'only an exact temporary progressive projection may skip a native write')
+check(all(s in dash_contract for s in ['"X.070B"', '"X.0AHc"', '"X.03By"', '"getProcessUrlData"', '"getVideoModelStr"', '"getRawBitrate"', '"X.05Lb"']) and 'HdrSelectionContract.verifyPreload(' in hdr_hook and 'receiver = true' in hdr_hook, 'verified direct, preload, local player and DASH model components')
+check('binding.recoveries >= 2' in auto_session and 'readyModel(row, cell)' in auto_session and 'submit(row, model)' in auto_session, 'only live visible rows can resume after a transient loss of language or binding')
+auto_queue_current = (JAVA / 'hook/CommentResponseTranslationQueue.kt').read_text(encoding='utf8')
+check('accepted.clear()' in auto_queue_current and 'accepted.remove(key)' in auto_queue_current and 'accepted.size > 32' in auto_queue_current and 'session.start(value.source, accepted[key])' in auto_queue_current, 'validated comment segments are bounded, scoped and cleared on completion')

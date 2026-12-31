@@ -5,7 +5,13 @@
     <string name="offline_comment_status_cache_off">Comment caching is off. Saved content is still available. Enable caching when downloading to resume pending tasks.</string>
     <string name="offline_comment_status_open">View offline comment cache status</string>
     <string name="offline_comment_status_title">Offline comment cache</string>
-    <string name="offline_comment_status_hint">Prepared in background batches without playback overlays or popups. This screen only reads status. Work continues on the home feed. Video download completion does not mean all comments and translations are ready.</string>
+    <string name="offline_comment_status_hint">Progress refreshes while this section is visible and caching is on. The bar includes fully and partially ready videos. Partially ready videos may lack some comments or replies. Video downloads finish separately.</string>
+    <string name="offline_comment_status_summary">Ready %1$d of %2$d registered videos · Sources processed %3$d · Retrying %4$d</string>
+    <string name="offline_comment_status_scanning">Checking downloaded videos…</string>
+    <string name="offline_comment_status_scanned">Last scan found %1$d downloaded videos.</string>
+    <string name="offline_comment_status_scan_failed">Could not check downloaded videos. Registered tasks are shown below.</string>
+    <string name="offline_comment_status_read_failed">Could not read comment tasks. Refresh to try again.</string>
+    <string name="offline_comment_status_needs_cache">To fill in comments automatically or when opening a downloaded video, turn on comment caching during downloads. Background access stays off until you enable it.</string>
     <string name="offline_comment_status_values">Registered videos: %1$d\nFirst comments saved: %2$d\nFinished fetching originals and replies: %3$d\nFully ready: %4$d\nWaiting to retry: %5$d\nVideos per batch: %6$d</string>
     <string name="offline_comment_status_partial">Partially ready: %1$d</string>
     <string name="offline_comment_status_local_only">Local browsing only (not queued): %1$d</string>
@@ -20,4 +26,18 @@
     <string name="offline_comment_status_source_retry">Some comment requests are incomplete and will retry after a delay.</string>
     <string name="offline_comment_status_retry">Some tasks are incomplete and await background processing.</string>
     <string name="offline_comment_status_refresh">Refresh status</string>
+    <string name="offline_comment_auto_active">Automatic comment backfill is on</string>
+    <string name="offline_comment_auto_passive">Fill missing comments on opening a video</string>
+    <string name="offline_comment_auto_download">Cache comments on download</string>
+    <string name="offline_comment_sheet_scan_failed">Could not check the offline library</string>
+    <string name="offline_comment_sheet_waiting">Waiting for a connection</string>
+    <string name="offline_comment_sheet_retry">%1$d waiting to retry</string>
+    <string name="offline_comment_sheet_counts">Fully ready %1$d/%2$d · Sources processed %3$d</string>
+    <string name="offline_comment_status_settled">Processed %1$d of %2$d registered videos</string>
+    <string name="offline_comment_status_remaining">Unfinished registered videos %1$d</string>
+    <string name="offline_comment_status_translation_ready">Translations ready for %1$d videos</string>
+    <string name="offline_comment_status_limited">%1$d videos reached a cache limit</string>
+    <string name="offline_comment_status_lanes">Videos with unfinished work · Originals and replies %1$d · Translations %2$d · Media %3$d. A video may appear in several counts.</string>
+    <string name="offline_comment_status_reasons">Partial results · Fewer comments than reported %1$d · Fewer replies %2$d · Stalled pagination %3$d</string>
+    <string name="offline_comment_status_ended">For %1$d videos with fewer comments than reported, the last saved page offers no further page.</string>
 </resources>

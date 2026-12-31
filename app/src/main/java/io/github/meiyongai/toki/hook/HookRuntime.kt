@@ -108,6 +108,7 @@ internal object HookRuntime {
         putModuleBuild()
         putInt("runtimeProtocol", 1)
         OfflineCommentDownloadHook.publishedEngine()?.let { putString("offlineEngine", it) }
+        OfflineCommentDownloadHook.publishedProgress()?.let { putBundle("offlineComments", it) }
         putString("process", process)
         putLong("updated", System.currentTimeMillis())
         HostScanController.session.manualReceipt?.let {
@@ -133,7 +134,8 @@ internal object HookRuntime {
             "CommentTranslateHook" to listOf("CommentTranslationGate", "CommentRequestTranslation", "CommentResponseTranslation", "CommentRowTranslation", "CommentPollTranslation"),
             "DownloadHook" to listOf("DownloadSource"),
             "SharePanelCleanupHook" to listOf("SharePanelRecipients"),
-            "HdrPlaybackHook" to listOf("HdrDashSelection"),
+            "HdrPlaybackHook" to listOf("HdrDashSelection", "HdrDirectSelection", "HdrLocalSelection",
+                "HdrPreloadSelection", "HdrVideoModelSelection", "HdrDashModelSelection"),
             "AutoScrollHook" to listOf("AutoScrollBehavior"),
             "FeedFilterHook" to listOf("FeedOfflineRecovery", "FeedRepositories", "FeedAdapters"),
             "LayoutCleanupHook" to features.keySet().filter { it.startsWith("LayoutComponent:") || it in setOf("LayoutMinis", "LayoutNavigation", "LayoutRewards", "LayoutTimers") }

@@ -14,7 +14,7 @@ internal class PanoramaAction(
 ) : InvocationHandler {
     companion object {
         const val KEY = "toki_panorama"
-        private val clicks = setOf("LJJJJJ", "LJJJLZIJ", "LJJLI", "LJIILIIL")
+        private val clicks = setOf("LJJJJJ", "LJJJLZIJ", "LJJIII", "LJJLI", "LJIILIIL")
 
         fun append(items: List<*>, isSave: (Any) -> Boolean, create: (Any) -> Any?): List<*> {
             var index = -1

@@ -150,4 +150,81 @@ class OfflineCommentTranslationBatchTest {
             }
         }
     }
+
+    @Test fun permanentFailureDoesNotHideLaterOriginalsOrMarkItselfComplete() {
+        val video = "deferred"
+        archive.save(app, page(video, (0..11).map { row("$it") }), 0)
+        fun pick(failures: Int) = archive.translationBatch(app,account,video,target,limits,failures)!!.rows
+        val failed = pick(0).first()
+        val firstRetry = pick(1)
+        assertEquals(8, firstRetry.size)
+        assertFalse(firstRetry.any { it.id == failed.id })
+        assertTrue(archive.commitTranslations(app,account,video,firstRetry.map(::translated)) { true })
+        assertEquals(failed.id, pick(0).first().id)
+        assertTrue(archive.commitTranslations(app,account,video,pick(1).map(::translated)) { true })
+        assertEquals(listOf(failed.id), pick(Int.MAX_VALUE).map { it.id })
+        assertFalse(archive.translationsReady(app,account,video,target,quotas=limits))
+        assertTrue(archive.commitTranslations(app,account,video,listOf(translated(failed))) { true })
+        assertTrue(pick(1).isEmpty())
+        assertTrue(archive.translationsReady(app,account,video,target,quotas=limits))
+    }
+
+    @Test fun rotationSkipsOnlyPendingRowsAndNeverLosesTruncatedOrOtherLanguages() {
+        val cut = row("cut").copy(sourceTruncated=true)
+        val input = listOf(cut,translated(row("done")),row("blank","  "),row("1"),row("2"),row("3"))
+        fun pick(n: Int) = batch.pending(input,target,8,n).map { it.id }
+        assertEquals(listOf("1","2","3"),pick(-1))
+        assertEquals(listOf("2","3"),pick(1))
+        assertEquals(listOf("3"),pick(2))
+        assertEquals(pick(0),pick(3))
+        assertEquals(pick(1),pick(Int.MAX_VALUE))
+        assertEquals("done",batch.pending(input,"en",8,0).first().id)
+        assertEquals(listOf(cut),batch.pending(listOf(cut),target,8,8))
+    }
+
+    @Test fun successfulTurnsKeepFailedPrefixBehindThemAcrossReopen() {
+        val quota = OfflineCommentBudget.Quotas(40, 10, 4)
+        for (slow in listOf(false, true)) {
+            val video = "prefix-$slow"
+            val preferences = app.getSharedPreferences(video, android.content.Context.MODE_PRIVATE)
+            val rows = (0..27).map { row("$it") }
+            archive.save(app, page(video, rows), 0L)
+            val blocked = rows.take(4).map { it.source }
+            val key = CommentSnapshotStore.key(account, video)
+            assertTrue(OfflineCommentJobStore(preferences).put(key, org.json.JSONObject()
+                .put("account", account).put("video", video).put("epoch", 0L)
+                .put("target", target).put("sourceRevision", 1L)))
+            var failures = 0
+            var saved = 0
+            var now = 0L
+            repeat(if (slow) 28 else 7) {
+                val store = OfflineCommentJobStore(preferences)
+                val job = store.get(key)!!
+                val selected = archive.translationBatch(app, account, video, target, quota, job.optInt("translationOffset"))!!
+                try {
+                    batch.run(selected.rows, target, { true }, { source ->
+                        if (source in blocked) throw java.io.IOException("unavailable")
+                        if (slow) now += 2_000_000_000L
+                        "ok-$source"
+                    }, { results ->
+                        assertTrue(archive.commitTranslations(app, account, video, results) { true })
+                        assertTrue(store.translationProgress(key, job))
+                        saved += results.size
+                    }, clock = { now })
+                } catch (error: java.io.IOException) {
+                    failures++
+                    assertTrue(store.translationFailed(key, job, "unavailable", now))
+                }
+            }
+            assertEquals(4, failures)
+            assertEquals(24, saved)
+            val job = OfflineCommentJobStore(preferences).get(key)!!
+            assertEquals(0, job.getInt("translationAttempts"))
+            assertEquals(0L, job.getLong("translationRetryAt"))
+            assertEquals(4, job.getInt("translationOffset"))
+            val remaining = archive.translationBatch(app, account, video, target, quota, job.optInt("translationOffset"))!!
+            assertEquals(blocked, remaining.rows.map { it.source })
+            assertFalse(archive.translationsReady(app, account, video, target, quotas = quota))
+        }
+    }
 }

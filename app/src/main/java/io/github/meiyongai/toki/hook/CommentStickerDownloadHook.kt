@@ -1,5 +1,8 @@
 package io.github.meiyongai.toki.subtitle.hook
 
+import io.github.meiyongai.toki.subtitle.provider.DownloadFolder
+import io.github.meiyongai.toki.subtitle.provider.DownloadFileName
+
 import io.github.meiyongai.toki.subtitle.provider.OperationDiagnostics
 import io.github.meiyongai.toki.subtitle.provider.OperationJournal
 import android.app.Activity
@@ -280,8 +283,19 @@ internal object CommentStickerDownloadHook {
         operation: OperationJournal.Run, active: () -> Boolean) {
         check(active() && !Thread.currentThread().isInterrupted)
         val (bytes, format) = exported
+        val outputName = DownloadFileName.resolve(ConfigClient.effectiveSnapshotOrNull(),
+            CommentStickerMedia.fileName(id, format.extension, UUID.randomUUID().toString()), "sticker", format.extension)
+        if (DownloadFolder.tree(path)) {
+            operation.stage(OperationJournal.Step.PUBLISH, mapOf("outputBytes" to bytes.size.toLong()))
+            DownloadFolder.write(context, path, format.mime, outputName) { out ->
+                check(active())
+                out.write(bytes)
+                check(active())
+            }
+            return
+        }
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, CommentStickerMedia.fileName(id, format.extension, UUID.randomUUID().toString()))
+            put(MediaStore.Images.Media.DISPLAY_NAME, outputName)
             put(MediaStore.Images.Media.MIME_TYPE, format.mime)
             if (Build.VERSION.SDK_INT >= 29) {
                 put(MediaStore.Images.Media.RELATIVE_PATH, path)
@@ -290,7 +304,7 @@ internal object CommentStickerDownloadHook {
         }
         operation.stage(OperationJournal.Step.PUBLISH, mapOf("outputBytes" to bytes.size.toLong()))
         val resolver = context.contentResolver
-        val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+        val uri = checkNotNull(DownloadTreePublication.ownInsert { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) })
         var published = false
         try {
             resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: error("Cannot write image")

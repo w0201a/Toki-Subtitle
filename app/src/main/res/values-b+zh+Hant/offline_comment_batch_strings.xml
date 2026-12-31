@@ -5,7 +5,13 @@
     <string name="offline_comment_status_cache_off">下載時快取留言已關閉。已儲存的內容仍可查看，重新開啟後會繼續處理未完成的工作。</string>
     <string name="offline_comment_status_open">查看離線留言快取狀態</string>
     <string name="offline_comment_status_title">離線留言快取</string>
-    <string name="offline_comment_status_hint">系統在背景分批處理，不會在播放時顯示進度或彈出視窗。返回首頁後仍會繼續。影片下載完成時，留言和譯文可能還在準備中。</string>
+    <string name="offline_comment_status_hint">開啟快取後，檢視此頁時會自動更新。進度列統計已處理完畢的影片，包括全部就緒和部分完成。部分完成的影片可能缺少一些留言或回覆。影片下載進度另計。</string>
+    <string name="offline_comment_status_summary">已登記 %2$d 部影片，全部就緒 %1$d 部\n原文與回覆擷取結束 %3$d 部，等待重試 %4$d 部</string>
+    <string name="offline_comment_status_scanning">正在檢查已下載的離線影片…</string>
+    <string name="offline_comment_status_scanned">上次掃描找到 %1$d 部離線影片。</string>
+    <string name="offline_comment_status_scan_failed">無法掃描離線影片。下方顯示已登記的工作。</string>
+    <string name="offline_comment_status_read_failed">暫時無法讀取留言工作，請重新整理。</string>
+    <string name="offline_comment_status_needs_cache">主動補齊和開啟舊影片時補齊都需要開啟下載時快取留言原文與譯文。請手動開啟以允許背景連線。</string>
     <string name="offline_comment_status_values">已登記影片：%1$d\n已儲存首批原文：%2$d\n原文與回覆擷取結束：%3$d\n全部就緒：%4$d\n等待重試：%5$d\n每批處理：%6$d 部影片</string>
     <string name="offline_comment_status_partial">部分完成：%1$d</string>
     <string name="offline_comment_status_local_only">僅本機瀏覽（未排隊）：%1$d</string>
@@ -21,4 +27,18 @@
     <string name="offline_comment_status_source_retry">部分留言尚未下載完成，稍後會自動重試。</string>
     <string name="offline_comment_status_retry">部分工作尚未完成，正在等待背景繼續處理。</string>
     <string name="offline_comment_status_refresh">重新整理狀態</string>
+    <string name="offline_comment_auto_active">已開啟背景自動補齊離線評論</string>
+    <string name="offline_comment_auto_passive">已開啟觀看離線影片時補齊評論</string>
+    <string name="offline_comment_auto_download">已開啟下載時快取評論</string>
+    <string name="offline_comment_sheet_scan_failed">離線影片掃描未完成</string>
+    <string name="offline_comment_sheet_waiting">等待網路連線</string>
+    <string name="offline_comment_sheet_retry">等待重試 %1$d 個</string>
+    <string name="offline_comment_sheet_counts">全部就緒 %1$d/%2$d · 原文已處理 %3$d</string>
+    <string name="offline_comment_status_settled">已處理 %1$d/%2$d 部已登記影片</string>
+    <string name="offline_comment_status_remaining">已登記未完成 %1$d 部</string>
+    <string name="offline_comment_status_translation_ready">譯文已就緒 %1$d 部影片</string>
+    <string name="offline_comment_status_limited">有 %1$d 部影片已達快取上限</string>
+    <string name="offline_comment_status_lanes">未完成的影片數 · 原文與回覆 %1$d · 翻譯 %2$d · 圖片與貼圖 %3$d。同一部影片可能列入多項統計。</string>
+    <string name="offline_comment_status_reasons">部分完成原因 · 主留言少於標示數 %1$d · 回覆不足 %2$d · 分頁停滯 %3$d</string>
+    <string name="offline_comment_status_ended">主留言不足的影片中，有 %1$d 個已到末頁，保留現有留言。</string>
 </resources>

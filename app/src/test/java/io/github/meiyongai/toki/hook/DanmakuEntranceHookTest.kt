@@ -47,7 +47,8 @@ class DanmakuEntranceHookTest {
     @Test fun dedicatedSwitchDoesNotRequireNavigationScanOrEnableOtherCleanupFeatures() {
         val key = LayoutElement.DANMAKU_ENTRANCE.key
         assertFalse(ConfigSchema.booleanDefault(key)); ConfigSchema.validate(mapOf(key to true))
-        assertEquals(listOf(key), ConfigSchema.featureSwitches.getValue("DanmakuEntranceHook"))
+        assertEquals(listOf(key, io.github.meiyongai.toki.subtitle.model.LayoutElement.DANMAKU_ENTRANCE.opacityEnabledKey),
+            ConfigSchema.featureSwitches.getValue("DanmakuEntranceHook"))
         assertFalse(key in ConfigSchema.featureSwitches.getValue("LayoutCleanupHook"))
         val plan = HostFeaturePlan(ConfigSnapshot(mapOf(key to true)))
         assertEquals(setOf("DanmakuEntranceHook"), plan.features); assertFalse(plan.requiresScan)

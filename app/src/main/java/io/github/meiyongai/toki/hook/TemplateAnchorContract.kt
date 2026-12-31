@@ -105,6 +105,48 @@ internal class TemplateAnchorContract(val type: Class<*>, val bound: List<Method
                 }
             }
         }
+        // 47.6.3: button and tag use separate delegates (1Qac / 1Qab), neither is
+        // a 1Qa6. Both bind the dedicated uy9 child and receive VideoItemParams.
+        // getItem() is read again on attach/configuration to reject recycled cells.
+        internal fun standardSlot(type: Class<*>, button: Boolean, params: Class<*>, anchor: Class<*>,
+                                  aweme: Class<*>, allowed: Set<Int>): TemplateAnchorContract {
+            val child = type.getDeclaredField(if (button) "LLJLL" else "LLLF").apply {
+                check(this.type == (if (button) android.view.ViewGroup::class.java else View::class.java) &&
+                    !Modifier.isStatic(modifiers))
+                isAccessible = true
+            }
+            val content = method(type, "getContentView", View::class.java)
+            val current = method(type, "getItem", Any::class.java)
+            val slotKey = method(type, "c2", String::class.java)
+            val businessKey = method(type, if (button) "lq" else "vq", String::class.java)
+            val getVideo = method(params, "getAweme", aweme)
+            val anchors = method(aweme, "getAnchors", List::class.java)
+            val anchorKey = method(anchor, "getComponentKey", String::class.java)
+            val kind = method(anchor, "getType", Int::class.javaPrimitiveType!!)
+            val bound = listOf(method(type, "onViewCreated", Void.TYPE, View::class.java),
+                method(type, "i4", Void.TYPE, Any::class.java))
+            val release = listOf("unBind", "onDestroyView").map { method(type, it, Void.TYPE) }
+            return TemplateAnchorContract(type, bound, release) read@{ owner ->
+                val model = current.invoke(owner)?.takeIf(params::isInstance) ?: return@read null
+                val item = getVideo.invoke(model) ?: return@read null
+                val view = child.get(owner) as? View ?: return@read null
+                if (view.id != 2131390548) return@read null
+                val root = content.invoke(owner) as? View ?: return@read null
+                var cursor: View? = view
+                var depth = 0
+                while (cursor != null && cursor !== root && depth++ < 32) cursor = cursor.parent as? View
+                if (cursor !== root) return@read null
+                val key = (slotKey.invoke(owner) as? String)?.takeIf { it.isNotBlank() } ?: return@read null
+                // Require the component's own business key and its current slot to agree.
+                if (businessKey.invoke(owner) != key) return@read null
+                val selected = (anchors.invoke(item) as? List<*>)?.singleOrNull {
+                    anchor.isInstance(it) && anchorKey.invoke(it) == key
+                } ?: return@read null
+                val code = kind.invoke(selected) as Int
+                val element = TemplateAnchorPolicy.element(code) ?: return@read null
+                TemplateRootBindings.Snapshot(view, selected, item, code in allowed, element)
+            }
+        }
         internal fun legacyCoordinator(type: Class<*>, business: Class<*>, renderer: Class<*>, anchor: Class<*>, aweme: Class<*>, bindInput: Class<*>, bindOwner: Class<*>, allowed: Set<Int>): TemplateAnchorContract {
             val selectedRenderer = method(type, "LJ", renderer)
             val root = method(renderer, "rootView", View::class.java)
@@ -146,8 +188,15 @@ internal class TemplateAnchorContract(val type: Class<*>, val bound: List<Method
                 "com.ss.android.ugc.feed.platform.cell.interact.next.standardized.template.button.ui.FcpStandardTemplateAssem",
                 "com.ss.android.ugc.feed.platform.cell.interact.next.standardized.template.button.template.FcpStandardButtonAssem",
                 "com.ss.android.ugc.feed.platform.cell.interact.next.standardized.template.tag.template.FcpStandardTagAssem")) {
-                try { result += standardComponent(load(name), load("X.1Qa6"), load("com.ss.android.ugc.aweme.feed.model.VideoItemParams"),
-                    load("com.ss.android.ugc.aweme.feed.model.AnchorCommonStruct"), load("com.ss.android.ugc.aweme.feed.model.Aweme"), codes) }
+                try {
+                    val type = load(name)
+                    val params = load("com.ss.android.ugc.aweme.feed.model.VideoItemParams")
+                    val anchor = load("com.ss.android.ugc.aweme.feed.model.AnchorCommonStruct")
+                    val aweme = load("com.ss.android.ugc.aweme.feed.model.Aweme")
+                    result += if (name.endsWith(".FcpStandardTemplateAssem"))
+                        standardComponent(type, load("X.1Qa6"), params, anchor, aweme, codes)
+                    else standardSlot(type, name.endsWith(".FcpStandardButtonAssem"), params, anchor, aweme, codes)
+                }
                 catch (_: ReflectiveOperationException) { }
                 catch (_: IllegalStateException) { }
                 catch (_: IllegalArgumentException) { }

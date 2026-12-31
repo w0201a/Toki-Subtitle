@@ -1,8 +1,8 @@
-# Toki 字幕版 2.1.66（186）
+# Toki 字幕版 2.1.80（200）
 
 **免 Root 请配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) 使用。** 已有 Root 的设备可通过 LSPosed 加载。两种方式使用同一个通用包。
 
-[下载正式版](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [校验文件](SHA256SUMS-2.1.66.txt) · [相比 2.1.23 的新增功能与历史修复](RELEASE_NOTES_2.1.66.md) · [验证范围](docs/FEATURE_STATUS_ZH.md)
+[下载正式版](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80) · [校验文件](SHA256SUMS-2.1.80.txt) · [相比 2.1.66 的新增功能与历史修复](RELEASE_NOTES_2.1.80.md) · [验证范围](docs/FEATURE_STATUS_ZH.md)
 
 看视频时，字幕会随当前播放器移动。打开评论区后，可以逐条切回原文。在「页面内部净化」里可分别设置搜索、收件箱与视频页的控件。批量准备离线评论和字幕时，可在「下载 → 离线视频」开启多线程下载与翻译。
 
@@ -61,14 +61,14 @@ Toki 提供信息流过滤、播放控制、媒体工具和区域设置，采用
 | Android | Android 9（API 28）及以上 |
 | 免 Root | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest)，按管理器说明配置目标 TikTok 和外部模块 |
 | Root | 支持 **libxposed API 102** 的 LSPosed |
-| TikTok | 免 Root 验证机使用 **47.6.3**，已核对 185 升级到 186 后的模块加载与配置读取 |
+| TikTok | 免 Root 验证机使用 **47.6.3**，已核对 192 升级到 200 后的模块加载与配置读取 |
 | 模块作用域 | `com.zhiliaoapp.musically` 或 `com.ss.android.ugc.trill` |
 
 适配以官方 TikTok 客户端为基础。不同渠道的同版本可能包含不同代码。第三方改版客户端和其他构建的兼容性需单独验证。
 
 ### 启用模块
 
-1. 从[正式版页面](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66)下载并安装 `Toki-Subtitle-2.1.66-universal-release.apk`。
+1. 从[正式版页面](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80)下载并安装 `Toki-Subtitle-2.1.80-universal-release.apk`。
 2. **免 Root 设备** 在 Toki LSPatch 中核对目标应用与外部模块。已配置外部模块时，更新独立 Toki 即可。旧内嵌模式的副本不会随之更新，详见[免 Root 诊断](docs/NO_ROOT_DIAGNOSTIC_ZH.md)。
 3. **Root 设备** 在 LSPosed 中启用 Toki，勾选实际使用的 TikTok。两种方式任选其一。
 4. 重新打开 TikTok，等适配完成后返回 Toki 首页，核对加载版本和配置状态。若仍是旧版本，先核对管理器中选择的模块和目标应用。

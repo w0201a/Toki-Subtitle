@@ -4,9 +4,16 @@
 
 本页是经过整理的公开问题记录，不上传原始设备日志、视频正文、用户截图、API 凭据或宿主反编译内容。版本改动见 [CHANGELOG](../CHANGELOG.md)。
 
+## 2.1.80（200）正式版
+
+- 离线评论翻译遇到重复失败时会继续处理其他原文。进度分别列出原文、翻译和媒体。末页数量不足仍标记部分完成。
+- 免 Root 验证机使用 TikTok 47.6.3，从 192 原地升级后核对了模块版本与 145 个净化开关的配置。Root 和各项关闭恢复仍需单独验证。
+- 测试手机能合并普通 MP4 和音频，系统读取器对部分分片 MP4 无法读出样本，导出会停止。详见[验证与限制](../RELEASE_NOTES_2.1.80.md)。
+- 升级请核对签名并先导出设置。免 Root 请配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) 使用。
+
 ## 2.1.66（186）正式版
 
-[新增功能与历史修复](../RELEASE_NOTES_2.1.66.md)覆盖从 2.1.23 到 2.1.66 的字幕、评论、离线缓存、贴纸、页面净化和设置变化。免 Root 需要配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) 使用。已核对 TikTok 47.6.3 的免 Root 原地升级和加载。仍需复核部分图集入口、评论漏译、长批次耗时、离线字幕、动态净化、HDR 和颜色异常。
+[新增功能与历史修复](releases/RELEASE_NOTES_2.1.66.md)覆盖从 2.1.23 到 2.1.66 的字幕、评论、离线缓存、贴纸、页面净化和设置变化。免 Root 需要配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) 使用。已核对 TikTok 47.6.3 的免 Root 原地升级和加载。仍需复核部分图集入口、评论漏译、长批次耗时、离线字幕、动态净化、HDR 和颜色异常。
 
 ## 2.1.26 /146：字幕交接重构与屏蔽入口新增发现
 

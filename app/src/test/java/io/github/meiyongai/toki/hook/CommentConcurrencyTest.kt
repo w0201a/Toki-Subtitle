@@ -24,11 +24,19 @@ class CommentConcurrencyTest {
         pool.release(lane)
     }
 
-    @Test fun fourTranslationsCanRunButSourceAndMediaRemainSingleFlight() {
+    @Test fun sourceMediaAndTranslationUseTheirPublishedCapsOnlyAfterOptIn() {
         val pool=CommentConcurrency { true }
         repeat(4){assertTrue(pool.acquire(CommentRepository.Lane.TRANSLATION))}
         assertFalse(pool.acquire(CommentRepository.Lane.TRANSLATION));assertEquals(4,pool.active(CommentRepository.Lane.TRANSLATION))
-        for(lane in listOf(CommentRepository.Lane.SOURCE,CommentRepository.Lane.MEDIA)){assertTrue(pool.acquire(lane));assertFalse(pool.acquire(lane));pool.release(lane)}
+        for ((lane, count) in mapOf(CommentRepository.Lane.SOURCE to 3, CommentRepository.Lane.MEDIA to 2)) {
+            val serial = CommentConcurrency()
+            assertTrue(serial.acquire(lane))
+            assertFalse(serial.acquire(lane))
+            serial.release(lane)
+            repeat(count) { assertTrue(pool.acquire(lane)) }
+            assertFalse(pool.acquire(lane))
+            repeat(count) { pool.release(lane) }
+        }
         repeat(4){pool.release(CommentRepository.Lane.TRANSLATION)};assertEquals(0,pool.active(CommentRepository.Lane.TRANSLATION))
     }
     @Test fun simultaneousAdmissionNeverExceedsFourAndAllSlotsAreReclaimed() {

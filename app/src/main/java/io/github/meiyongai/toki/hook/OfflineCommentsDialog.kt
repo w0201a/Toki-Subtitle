@@ -118,7 +118,8 @@ internal object OfflineCommentsDialog {
                 sheet.summary.text = context.getString(R.string.toki_cached_compact, top, replyRows)
                 val defaultLimit = OfflineCommentPreferences.limit(ConfigClient.getString(OfflineCommentPreferences.LIMIT))
                 val ownLimit = OfflineCommentLimitOverrides.savedLimit(app, snapshot.account, video)
-                displayedLimit = effectiveLimit(snapshot.account)
+                val activeLimit = effectiveLimit(snapshot.account)
+                displayedLimit = activeLimit
                 displayedQuotas = quotas(snapshot.account)
                 sheet.limitSummary.text = (if (ownLimit == null) context.getString(R.string.toki_limit_inherited, defaultLimit)
                     else context.getString(R.string.toki_limit_overridden, ownLimit, defaultLimit)) + "\n" +
@@ -128,7 +129,8 @@ internal object OfflineCommentsDialog {
                     (if (snapshot.hasMore || snapshot.truncated) "\n" + context.getString(R.string.offline_comments_partial) else "") +
                     (if (snapshot.retainedOlder) "\n" + context.getString(R.string.comment_page_retained_older) else "")
                 if (snapshot.rows.isEmpty()) status.text = context.getString(R.string.offline_comments_empty) + "\n" + status.text
-                if (!snapshot.hasMore && snapshot.total > top + replyRows) status.append("\n" + context.getString(R.string.toki_server_exhausted))
+                if (OfflineCommentDownloadProgress.showMainGap(snapshot, top, activeLimit))
+                    status.append("\n" + context.getString(R.string.toki_server_exhausted))
                 if(archiveState!="missing")status.append("\n"+context.getString(
                     if(archiveState=="complete")R.string.offline_comment_cache_complete else R.string.offline_comment_cache_incomplete))
             }

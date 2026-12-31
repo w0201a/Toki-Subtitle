@@ -27,8 +27,8 @@ android {
         applicationId = "io.github.meiyongai.toki.subtitle"
         minSdk = 28
         targetSdk = 35
-        versionCode = 186
-        versionName = "2.1.66"
+        versionCode = 200
+        versionName = "2.1.80"
         buildConfigField("String", "TOKI_BUILD_ID", "\"toki-build-$tokiBuildId\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // 默认仍可构建通用包；真机调试包可只带目标 ABI。

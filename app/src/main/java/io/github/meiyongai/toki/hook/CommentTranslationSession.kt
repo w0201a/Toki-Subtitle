@@ -33,10 +33,16 @@ internal class CommentTranslationSession(
         fun failed(error: Throwable)
     }
 
-    private class Row(model: Any, cell: Any?, val content: Content, val scope: Scope) {
+    private var localSequence = 0L
+    private data class NativeSlot(val video: String, val id: String, val target: String, val length: Int, val hash: Int)
+    private val nativeOwners = linkedMapOf<NativeSlot, String>()
+
+    private class Row(model: Any, cell: Any?, val content: Content, val scope: Scope, localId: Long) {
         val model = WeakReference(model)
         val cell = cell?.let { WeakReference(it) }
-        val key = CommentTranslationKey.key(scope.account, content.video, content.id, content.source, scope.target)
+        val temporary = content.id.isBlank() || content.id == "0"
+        val key = if (temporary) "cell-$localId" else
+            CommentTranslationKey.key(scope.account, content.video, content.id, content.source, scope.target)
     }
     private class Binding {
         var row: Row? = null
@@ -45,6 +51,7 @@ internal class CommentTranslationSession(
         var translated: String? = null
         var dirty = true
         var redraw: Runnable? = null
+        var recoveries = 0
     }
     private val cells = WeakHashMap<Any, Binding>()
     private val originals = linkedSetOf<String>()
@@ -63,7 +70,12 @@ internal class CommentTranslationSession(
         sameBinding = { a, b -> a.model.get() === b.model.get() && a.cell?.get() === b.cell?.get() },
         visibleKeys = { cells.values.mapNotNull { it.row?.key } },
         save = { row, text ->
-            safely { liveModel(row)?.let { host.save(it, row.content, row.scope.target, text) } }
+            if (!row.temporary) safely {
+                liveModel(row)?.let {
+                    host.save(it, row.content, row.scope.target, text)
+                    rememberNative(row, text)
+                }
+            }
         })
 
     fun response(values: List<*>) {
@@ -148,8 +160,11 @@ internal class CommentTranslationSession(
 
     private fun presentOriginal(row: Row, cell: Any, binding: Binding, attempt: Int = 0) {
         if (closed || row.key !in originals || cells[cell] !== binding || binding.row !== row || binding.dirty) return
-        if (host.enabled() != true || (collecting ?: host.scope()) != row.scope) return
-        val model = matches(row, cell) ?: return
+        val model = readyModel(row, cell) {
+            retryBody(binding, attempt) {
+                row.cell?.get()?.let { presentOriginal(row, it, binding, attempt + 1) }
+            }
+        } ?: return
         val source = row.content.source
         host.markTranslated(cell, null)
         if (!host.bodyReady(cell)) return retryBody(binding, attempt) {
@@ -180,7 +195,8 @@ internal class CommentTranslationSession(
     fun beforeBind(cell: Any) {
         val binding = cells[cell] ?: return
         val row = binding.row ?: return
-        if (closed || binding.translated == null || binding.dirty || row.scope != lastScope) return
+        if (closed || binding.translated == null || binding.dirty || row.scope != lastScope ||
+            queue.isPreview(row.key, binding.translated ?: return)) return
         safely {
             if (matches(row, cell) != null && host.showing(cell, row.content.source)) {
                 rememberOriginal(row.key)
@@ -273,12 +289,13 @@ internal class CommentTranslationSession(
                     if (previous?.model?.get() !== model || binding.shown?.let { host.showing(cell, it) } != true) {
                         binding.shown = null
                     }
-                    binding.row = null
+                    if (previous?.temporary != true) binding.row = null
                     binding.translated = null
                     binding.dirty = false
                     admit(model, cell, binding, scope)
                     // The source or the parent video can arrive after the model.
                     binding.dirty = binding.row == null
+                    if (previous?.key != binding.row?.key || previous?.scope != scope) binding.recoveries = 0
                 }
             }
             queue.releaseStale()
@@ -306,25 +323,47 @@ internal class CommentTranslationSession(
     private fun content(model: Any, cell: Any?): Content? {
         val data = host.read(model) ?: return null
         val video = data.video.ifBlank { cell?.let(host::video).orEmpty() }
-        if (data.id.isBlank() || data.id.length > 128 || video.isBlank() || video.length > 128 ||
+        // A missing server ID may still be translated on the visible model. Never persist
+        // it, use an occupied server cache slot or dispatch it from a background page.
+        if (cell == null && (data.id.isBlank() || data.id == "0")) return null
+        if (data.id.length > 128 || video.isBlank() || video.length > 128 ||
             data.source.isBlank() || data.source.length > ManualCommentTranslation.MAX_SOURCE_LENGTH) return null
         return if (video == data.video) data else data.copy(video = video)
     }
 
     // A copied source in the native slot must not cancel a pending retry or displace a
     // completed translation. An unchanged result from our own transport is still cached.
-    private fun nativeTranslation(model: Any, row: Row): String? =
-        host.existing(model, row.scope.target)?.takeIf {
-            it.isNotBlank() && it != row.content.source && !queue.isPreview(row.key, it)
-        }
+    private fun nativeTranslation(model: Any, row: Row): String? {
+        if (row.temporary) return null
+        val text = host.existing(model, row.scope.target) ?: return null
+        return text.takeIf { it.isNotBlank() && it != row.content.source &&
+            !queue.isPreview(row.key, it) && rememberNative(row, it) }
+    }
+
+    // Native cache entries may outlive an edit. Only a known mismatch suppresses
+    // reuse. Even a fingerprint collision merely requests a fresh translation.
+    private fun rememberNative(row: Row, text: String): Boolean {
+        val slot = NativeSlot(row.content.video, row.content.id, row.scope.target, text.length, text.hashCode())
+        nativeOwners[slot]?.let { return it == row.key }
+        nativeOwners[slot] = row.key
+        if (nativeOwners.size > MAX_ROWS) nativeOwners.remove(nativeOwners.keys.first())
+        return true
+    }
 
     private fun admit(model: Any, cell: Any?, binding: Binding?, scope: Scope) {
-        val row = Row(model, cell, content(model, cell) ?: return, scope)
+        val data = content(model, cell) ?: run { binding?.row = null; return }
+        val prior = binding?.row
+        val row = if (prior != null && prior.temporary && prior.model.get() === model &&
+            prior.content == data && prior.scope == scope) prior else Row(model, cell, data, scope, ++localSequence)
         binding?.row = row
         if (row.key in originals) {
             if (cell != null && binding != null) presentOriginal(row, cell, binding)
             return
         }
+        submit(row, model)
+    }
+
+    private fun submit(row: Row, model: Any) {
         val existing = nativeTranslation(model, row)
         if (existing != null) {
             queue.resolved(row.key, existing)
@@ -355,9 +394,51 @@ internal class CommentTranslationSession(
         return null
     }
 
-    private fun current(row: Row): Boolean = !closed && row.key !in originals && safely {
-        liveModel(row) != null && (collecting ?: if (host.enabled() == true) host.scope() else null) == row.scope
-    } == true
+    private fun current(row: Row): Boolean {
+        if (closed || row.key in originals) return false
+        return safely {
+            val enabled = if (collecting != null) true else host.enabled()
+            if (enabled == false) return@safely false
+            val scope = collecting ?: if (enabled == true) host.scope() else null
+            if (scope != null && scope != row.scope) return@safely false
+            if (scope != null && liveModel(row) != null) return@safely true
+            // The queue drops this result. Only a still-visible holder can request
+            // it again. A page model and its visible reply can be different objects.
+            for (binding in cells.values) {
+                val bound = binding.row ?: continue
+                if (bound.key == row.key && bound.scope == row.scope) recover(bound, binding, 0)
+            }
+            false
+        } == true
+    }
+
+    private fun recover(row: Row, binding: Binding, attempt: Int) {
+        if (binding.dirty || binding.recoveries >= 2) return
+        retryBody(binding, attempt) {
+            val cell = row.cell?.get() ?: return@retryBody
+            if (closed || row.key in originals || cells[cell] !== binding || binding.row !== row || binding.dirty) return@retryBody
+            val model = readyModel(row, cell) { recover(row, binding, attempt + 1) } ?: return@retryBody
+            binding.recoveries++
+            submit(row, model)
+        }
+    }
+
+    // Poll only missing data. A different account, language, playback, holder
+    // or source invalidates this operation, even if the old data returns later.
+    private inline fun readyModel(row: Row, cell: Any, verified: Scope? = null, unavailable: () -> Unit): Any? {
+        val enabled = host.enabled()
+        if (enabled == false) return null
+        val scope = if (enabled == true) verified ?: collecting ?: host.scope() else null
+        if (scope != null && scope != row.scope) return null
+        val model = row.model.get() ?: return null
+        val attached = host.model(cell)
+        if (attached != null && attached !== model) return null
+        val data = if (attached != null) content(model, cell) else null
+        if (data != null && data != row.content) return null
+        if (scope != null && data != null) return model
+        unavailable()
+        return null
+    }
 
     private fun display(row: Row, text: String, complete: Boolean) {
         if (closed || row.key in originals || text == row.content.source || host.enabled() != true) return
@@ -374,8 +455,8 @@ internal class CommentTranslationSession(
         binding.redraw = null
     }
 
-    // Retry a missing body only. A native refusal (e.g. a user changed the
-    // text) must never trigger a later overwrite or another network request.
+    // Share a bounded timer for missing binding data and late bodies. A native
+    // refusal must never trigger a later overwrite or another network request.
     // A nonempty body can still belong to the previous holder. Wait only for an
     // exact match. The callback captures the weak row, never the live cell or model.
     private fun retryBody(binding: Binding, attempt: Int, retry: () -> Unit) {
@@ -392,9 +473,14 @@ internal class CommentTranslationSession(
     private fun paint(row: Row, binding: Binding, text: String, complete: Boolean, attempt: Int) {
         val cell = row.cell?.get() ?: return
         if (closed || row.key in originals || cells[cell] !== binding || binding.row !== row || binding.dirty) return
-        val model = matches(row, cell) ?: return
-        if (attempt > 0 && (host.enabled() != true || host.scope() != row.scope)) return
-        val previous = binding.shown
+        // Immediate delivery has already checked the scope in the queue or collect().
+        // Timer callbacks must obtain a fresh scope instead.
+        val model = readyModel(row, cell, if (attempt == 0) row.scope else null) {
+            retryBody(binding, attempt) { paint(row, binding, text, complete, attempt + 1) }
+        } ?: return
+        val previous = binding.shown?.takeUnless {
+            !host.showing(cell, it) && host.showing(cell, row.content.source)
+        }
         if (!host.bodyReady(cell) || (previous == null && !host.showing(cell, text) &&
                 !host.showing(cell, row.content.source))) {
             return retryBody(binding, attempt) { paint(row, binding, text, complete, attempt + 1) }
@@ -414,6 +500,7 @@ internal class CommentTranslationSession(
         scheduled = false
         retry = 0
         queue.cancel()
+        nativeOwners.clear()
         lastScope = null
         clearPages()
         restoreBindings()

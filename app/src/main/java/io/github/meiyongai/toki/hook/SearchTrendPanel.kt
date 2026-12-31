@@ -61,6 +61,27 @@ internal object SearchTrendPanel {
     // or the slot ID on its own is not evidence of a ranking.
     private val landingSlots = arrayOf("k9q", "ve8", "js5", "ux_")
 
+    // Separate one-card Lynx mount between history and native suggestions on
+    // 47.6.3. Only hide its content. Other ve8 uses and mixed slots stay intact.
+    fun suggestionCard(slot: ViewGroup, id: (View) -> String?): View? {
+        if (id(slot) != "ve8" || slot !is android.widget.FrameLayout || slot.childCount != 1) return null
+        val stack = slot.parent as? ViewGroup ?: return null
+        val root = stack.parent as? ViewGroup ?: return null
+        if (id(root) != "ll4" || root.childCount != 1 || stack.childCount != landingSlots.size ||
+            stack.getChildAt(1) !== slot || landingSlots.indices.any { id(stack.getChildAt(it)) != landingSlots[it] }) return null
+        fun child(parent: ViewGroup, name: String): ViewGroup? {
+            if (parent.childCount != 1) return null
+            val v = parent.getChildAt(0) as? ViewGroup ?: return null
+            return v.takeIf { it.id == View.NO_ID && it.javaClass.name == name }
+        }
+        val panel = child(slot, "X.0Gni") ?: return null
+        val bridge = child(panel, "X.0HJ6") ?: return null
+        val card = child(bridge, LYNX_ROW) ?: return null
+        if (card.childCount != 1) return null
+        val icon = card.getChildAt(0)
+        return panel.takeIf { icon.id == View.NO_ID && icon.javaClass.name == "X.0EFl" }
+    }
+
     private fun landingRanking(stack: ViewGroup, panel: ViewGroup, list: ViewGroup,
                                id: (View) -> String?, isRow: (View) -> Boolean): Boolean {
         if (panel.javaClass.name != "X.0H3e" || stack.childCount != landingSlots.size ||

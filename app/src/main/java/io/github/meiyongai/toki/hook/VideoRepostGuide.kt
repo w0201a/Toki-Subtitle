@@ -42,32 +42,34 @@ internal object VideoRepostGuide {
         return listOf(info, carousel)
     }
 
-    // 47.6.3, classes6 + classes12. The carousel reuses two pages. A hidden page can
-    // become current without another layout pass, so bind both dedicated prompt views.
+    // 47.6.3 hrp: the static wb_info_opt and both recycled carousel pages are X.0AP4.
+    // Either can lazily create getNewStyleHost(). An empty carousel must not suppress
+    // the static prompt, and a hidden page can become current without another layout.
     fun notePrompts(
         carousel: View,
         id: (View) -> String?,
         type: (View) -> String = { it.javaClass.name }
     ): List<View> {
-        if (carousel !is ViewGroup || id(carousel) != "uhh" || type(carousel) != "X.0AQt") return emptyList()
-        val frame = carousel.parent as? ViewGroup ?: return emptyList()
-        val slot = frame.parent as? ViewGroup ?: return emptyList()
-        val stack = slot.parent as? ViewGroup ?: return emptyList()
-        if (id(slot) != "ey3" || id(stack) != "ljh" || frame.childCount != 3 ||
-            (0..2).map { id(frame.getChildAt(it)) }.toSet() != setOf("wb_guide", "wb_info_opt", "uhh") ||
-            carousel.childCount !in 1..2) return emptyList()
-        return (0 until carousel.childCount).mapNotNull { index ->
-            val page = carousel.getChildAt(index) as? ViewGroup ?: return@mapNotNull null
-            if (type(page) != "X.0AP4" || page.childCount != 3) return@mapNotNull null
-            val note = page.getChildAt(2) as? ViewGroup ?: return@mapNotNull null
+        if (carousel !is ViewGroup) return emptyList()
+        val info = attribution(carousel, id, type).firstOrNull() as? ViewGroup ?: return emptyList()
+        fun promptOn(page: ViewGroup): View? {
+            if (type(page) != "X.0AP4" || page.childCount != 3) return null
+            val note = page.getChildAt(2) as? ViewGroup ?: return null
             if (type(note) != "X.0Ohy" || note.childCount != 4 ||
                 type(note.getChildAt(0)) != "X.0Oi0" || type(note.getChildAt(1)) != "X.0Oi2" ||
-                type(note.getChildAt(2)) != "X.0Oi5") return@mapNotNull null
+                type(note.getChildAt(2)) != "X.0Oi5") return null
             // X.0Oi8 is the pencil + invitation only. X.0Oi2 and X.0Oi5 belong to real notes.
-            val prompt = note.getChildAt(3) as? ViewGroup ?: return@mapNotNull null
-            prompt.takeIf {
+            val prompt = note.getChildAt(3) as? ViewGroup ?: return null
+            return prompt.takeIf {
                 type(it) == "X.0Oi8" && it.childCount == 2 &&
                     it.getChildAt(0) is ImageView && it.getChildAt(1) is TextView
+            }
+        }
+        return buildList {
+            promptOn(info)?.let { add(it) }
+            if (carousel.childCount in 1..2) for (index in 0 until carousel.childCount) {
+                val page = carousel.getChildAt(index) as? ViewGroup ?: continue
+                promptOn(page)?.let { add(it) }
             }
         }
     }

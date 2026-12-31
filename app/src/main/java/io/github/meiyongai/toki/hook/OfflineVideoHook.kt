@@ -1,5 +1,7 @@
 package io.github.meiyongai.toki.subtitle.hook
 
+import io.github.meiyongai.toki.subtitle.provider.DownloadFolder
+
 import io.github.meiyongai.toki.subtitle.provider.OperationDiagnostics
 import io.github.meiyongai.toki.subtitle.provider.OperationJournal
 import android.app.Activity
@@ -88,7 +90,7 @@ internal object OfflineVideoHook {
             val configured = if (ConfigClient.getBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED))
                 ConfigClient.getString(DownloadHook.KEY_DOWNLOAD_VIDEO_PATH, DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH)
                 else DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH
-            val directory = configured?.takeIf { it.substringBefore('/') in setOf("Movies", "DCIM", "Pictures", "Download") }
+            val directory = configured?.takeIf { DownloadFolder.tree(it) || it.substringBefore('/') in setOf("Movies", "DCIM", "Pictures", "Download") }
                 ?: DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH
             val operation = OperationDiagnostics.start(OperationJournal.Kind.OFFLINE_EXPORT)
             val selectedRevision = state.revision

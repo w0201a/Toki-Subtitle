@@ -1,8 +1,8 @@
-# 免 Root 安装与诊断 · 2.1.66（186）
+# 免 Root 安装与诊断 · 2.1.80（200）
 
-**免 Root 需要配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest)，Root 使用 LSPosed。** [正式版下载](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [新增功能与历史修复](../RELEASE_NOTES_2.1.66.md)
+**免 Root 需要配合 [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest)，Root 使用 LSPosed。** [正式版下载](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80) · [新增功能与历史修复](../RELEASE_NOTES_2.1.80.md)
 
-本版在已配置外部模块的免 Root 设备上验证了从 185 原地更新到 186、TikTok 47.6.3 加载新模块和读取配置。Root 设备及全部功能开关仍需分别验证。
+本版在已配置外部模块的免 Root 设备上验证了从 192 原地更新到 200、TikTok 47.6.3 加载新模块和读取配置。Root 设备及全部功能开关仍需分别验证。
 
 ## 已更新独立 Toki，但 TikTok 仍显示旧版本
 

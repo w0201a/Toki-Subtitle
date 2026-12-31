@@ -263,7 +263,11 @@ private fun UnsavedCompatibilityCheck(host: String) {
 }
 
 /** Returns whether the locally saved request is also visible through the host's configuration channel. */
-internal fun saveManualHostAdaptation(context: Context, target: String): Boolean {
+internal fun saveManualHostAdaptation(
+    context: Context,
+    target: String,
+    enqueuePreview: (Context, String, String, Boolean) -> Unit = LocalPreview::start,
+): Boolean {
     require(target in ManualHostAdaptation.packages)
     require(context.packageName !in ManualHostAdaptation.packages || context.packageName == target)
     check(TikTokVersionHelper.getInstalledTikTokStatuses(context).any { it.isInstalled && it.packageName == target })
@@ -274,7 +278,7 @@ internal fun saveManualHostAdaptation(context: Context, target: String): Boolean
     if (context.packageName !in ManualHostAdaptation.packages) {
         HostCompatibilityPreview.rememberHost(context, target)
         val request = checkNotNull(ManualHostAdaptation.requestId(changes.getValue(ManualHostAdaptation.KEY) as String, target))
-        LocalPreview.start(context, target, request, automatic = true)
+        enqueuePreview(context, target, request, true)
         // The saved actions require readback from the selected channel. Only a live
         // reply for this request can confirm that the host actually read it.
         if (installedHostMode(context, target) == HostPackageMode.LOCAL_TOKI) {

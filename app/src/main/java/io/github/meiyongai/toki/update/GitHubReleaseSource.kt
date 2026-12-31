@@ -17,6 +17,7 @@ internal class GitHubReleaseSource(
             connection.connectTimeout = 7_000
             connection.readTimeout = 7_000
             connection.instanceFollowRedirects = false
+            connection.useCaches = false
             connection.setRequestProperty("Accept", "application/vnd.github+json")
             connection.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             connection.setRequestProperty("User-Agent", "Toki/$installedName")

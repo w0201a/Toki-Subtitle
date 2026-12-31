@@ -7,10 +7,10 @@
 | 入口 | 目标 | 说明 |
 | --- | --- | --- |
 | 字幕版源码／软件首页 GitHub | [w0201a/Toki-Subtitle](https://github.com/w0201a/Toki-Subtitle) | 当前字幕版维护仓库 |
-| 当前正式版 | [v2.1.66](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) | Root 与免 Root 共用通用包 |
+| 当前正式版 | [v2.1.80](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80) | Root 与免 Root 共用通用包 |
 | 免 Root 管理器 | [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest) | 管理器单独提供，详见[加载诊断](NO_ROOT_DIAGNOSTIC_ZH.md) |
-| 本版更新说明 | [2.1.66（186）](../RELEASE_NOTES_2.1.66.md) | 与 2.1.23 比较新增功能、历史修复和验证范围 |
-| 下载校验 | [2.1.66 SHA-256](../SHA256SUMS-2.1.66.txt) | 核对下载的通用包 |
+| 本版更新说明 | [2.1.80（200）](../RELEASE_NOTES_2.1.80.md) | 与 2.1.66 比较新增功能、历史修复和验证范围 |
+| 下载校验 | [2.1.80 SHA-256](../SHA256SUMS-2.1.80.txt) | 核对下载的通用包 |
 | 历史版本 | [旧校验文件与说明](releases/README.md) | 仅供核对对应版本 |
 | 最新发行版下载 | [Releases latest](https://github.com/w0201a/Toki-Subtitle/releases/latest) | GitHub 自动跳转最新正式发行版 |
 | 更新日志 | [CHANGELOG.md](../CHANGELOG.md) | 字幕版记录在前，上游历史在后 |
@@ -24,4 +24,4 @@
 
 发行签名、安装迁移和发布步骤见 [RELEASING.md](../RELEASING.md)。
 
-独立Toki的内置检查只查询此仓库的最新正式Release，首次打开一次、此后每月最多一次，每个新版本自动只提示一次；无更新不提醒，支持手动检查。
+每次打开 Toki 或已加载 Toki 的 TikTok 时检查本仓库正式版。选择「本次更新不再提醒」只会跳过该版本。点击 Toki 首页版本号可手动检查。

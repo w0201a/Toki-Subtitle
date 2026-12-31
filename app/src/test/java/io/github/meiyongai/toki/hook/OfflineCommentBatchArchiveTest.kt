@@ -19,6 +19,18 @@ class OfflineCommentBatchArchiveTest {
         id, "author", "handle", "uid", "original-$id", translated, if (translated == null) "" else "zh-hans", if (parent.isEmpty()) 0 else 1, 0L, parentId = parent)
     private fun page(video: String, rows: List<OfflineCommentData.Row>, total: Long = rows.size.toLong()) =
         OfflineCommentData.Snapshot(account, video, 10L, rows, total, false, false, null)
+    @Test fun repeatedScansPreserveExistingPagesAndReplaceChangedModelsOfTheSameLength() {
+        val video = "same-size"
+        val archive = OfflineCommentArchive
+        archive.saveModel(app, account, video, "before")
+        archive.save(app, page(video, emptyList()), 0L)
+        archive.saveModel(app, account, video, "before")
+        assertEquals("before", archive.model(app, account, video))
+        archive.saveModel(app, account, video, "newest")
+        assertEquals("newest", archive.model(app, account, video))
+        assertNotNull(archive.page(app, account, video, 0L))
+    }
+
     @Test fun sixtyDownloadedVideosRemainReadableAfterBatchedPreparationAndStoreReopen() {
         val preferences = app.getSharedPreferences("batch-integration", Context.MODE_PRIVATE)
         val jobs = OfflineCommentJobStore(preferences); val ingress = OfflineCommentIngress<String>()
@@ -41,6 +53,7 @@ class OfflineCommentBatchArchiveTest {
         }
         assertEquals(60, calls)
         assertEquals(0, jobs.rows(account).count { it.second.optBoolean("translationReady") })
+        jobs.updateTarget(account, "zh-hans")
         while (jobs.rows(account).any { !it.second.optBoolean("translationReady") }) {
             val batch = OfflineCommentWorkPlan.batch(jobs.plans(account, OfflineCommentWorkPlan.Lane.TRANSLATION), OfflineCommentWorkPlan.Lane.TRANSLATION, 100L)
             for (item in batch) {
@@ -48,7 +61,7 @@ class OfflineCommentBatchArchiveTest {
                 val work = OfflineCommentArchive.nextTranslation(app, account, video, "zh-hans")!!
                 assertTrue(OfflineCommentArchive.commitTranslation(app, account, video, work.row, "zh-hans", "译文-$video") { true })
                 assertTrue(OfflineCommentArchive.translationsReady(app, account, video, "zh-hans"))
-                assertTrue(jobs.finishTranslation(item.key, 0L, 1L))
+                assertTrue(jobs.finishTranslation(item.key, 0L, 1L, "zh-hans"))
             }
         }
         val reopened = OfflineCommentJobStore(preferences)

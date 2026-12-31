@@ -321,13 +321,19 @@ class MultilingualLayoutTest {
         // Match the home screen's initial preferences read. The paused Robolectric looper
         // must finish the initial disk load before the dialog reads it on Dispatchers.IO.
         assertNull(io.github.meiyongai.toki.subtitle.hook.HostCompatibilityPreview.preferredHost(activity))
+        // Keep the actual save and readback. The process-wide preview queue otherwise
+        // schedules ordered broadcasts after this paused Robolectric scene is destroyed.
+        val previews = mutableListOf<Pair<String, String>>()
         val published = activity.getSharedPreferences("manual-request-published", android.content.Context.MODE_PRIVATE)
         language = AppLanguage.entries.first { it.languageTag == "zh-Hans" }
         setScene {
             HostStatusSection(TikTokInstallStatus(true, host, "47.6.3", 476030), adaptationDialog = { initial, dismiss ->
                 io.github.meiyongai.toki.subtitle.ui.screen.ManualHostAdaptationDialog(initial,
                     loadHosts = { ctx -> io.github.meiyongai.toki.subtitle.util.TikTokVersionHelper.getInstalledTikTokStatuses(ctx) },
-                    saveRequest = { ctx, target -> io.github.meiyongai.toki.subtitle.ui.screen.saveManualHostAdaptation(ctx, target) },
+                    saveRequest = { ctx, target -> io.github.meiyongai.toki.subtitle.ui.screen.saveManualHostAdaptation(ctx, target) { _, selected, request, automatic ->
+                        assertTrue(automatic)
+                        previews.add(selected to request)
+                    } },
                     onDismiss = dismiss)
             })
         }
@@ -359,6 +365,7 @@ class MultilingualLayoutTest {
         compose.onNodeWithTag("manual-adaptation-saved").assertDoesNotExist()
         val stored = io.github.meiyongai.toki.subtitle.provider.ConfigClient.getString(ManualHostAdaptation.KEY, "")
         assertTrue(ManualHostAdaptation.requested(stored, host))
+        assertEquals(listOf(host to ManualHostAdaptation.requestId(stored, host)), previews)
         assertNull(published.getString(ManualHostAdaptation.KEY, null))
         compose.onNodeWithText("关闭").performClick()
         compose.waitForIdle()
@@ -380,6 +387,8 @@ class MultilingualLayoutTest {
         assertTrue("Dialog body must keep the selected Chinese locale", savedMessage.contains("请求已保存"))
         assertTrue(ManualHostAdaptation.pending(published.getString(ManualHostAdaptation.KEY, null), host, ""))
         assertFalse(ManualHostAdaptation.requested(published.getString(ManualHostAdaptation.KEY, null), ManualHostAdaptation.packages[1]))
+        assertEquals(2, previews.size)
+        assertEquals(host to ManualHostAdaptation.requestId(published.getString(ManualHostAdaptation.KEY, null), host), previews.last())
         assertNull(shadowOf(activity).nextStartedActivity)
         val bitmap = compose.runOnIdle {
             val view = requireNotNull(org.robolectric.shadows.ShadowDialog.getLatestDialog().window).decorView

@@ -49,6 +49,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import io.github.meiyongai.toki.subtitle.provider.DownloadFolder
+import io.github.meiyongai.toki.subtitle.provider.DownloadFileName
+import io.github.meiyongai.toki.subtitle.hook.HostSettingsEntry
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import io.github.meiyongai.toki.subtitle.R
 import java.util.Locale
 import io.github.meiyongai.toki.subtitle.hook.AuthorLocationHook
+import io.github.meiyongai.toki.subtitle.hook.VideoLoudnessHook
 import io.github.meiyongai.toki.subtitle.hook.AutoCleanModeHook
 import io.github.meiyongai.toki.subtitle.hook.AutoScrollHook
 import io.github.meiyongai.toki.subtitle.hook.CommentStickerDownloadHook
@@ -197,6 +208,7 @@ fun DashboardScreen(
 
     // 6.1 视频文案原生翻译状态
     var isBackgroundAudioEnabled by remember { mutableStateOf(ConfigClient.getBoolean(context, "background_audio_unlock")) }
+    var balanceLoudness by remember { mutableStateOf(ConfigClient.getBoolean(context, VideoLoudnessHook.KEY)) }
     var isVideoTranslateEnabled by remember {
         mutableStateOf(ConfigClient.getBoolean(context, VideoTranslateHook.KEY_VIDEO_TRANSLATE_ENABLED))
     }
@@ -268,7 +280,12 @@ fun DashboardScreen(
                 ?: DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH
         )
     }
-    var showDownloadPathDialog by remember { mutableStateOf(false) }
+    var naming by remember { mutableStateOf(ConfigClient.getBoolean(context, DownloadFileName.ENABLED)) }
+    var fileRule by remember {
+        mutableStateOf(ConfigClient.getString(context, DownloadFileName.RULE, DownloadFileName.DEFAULT) ?: DownloadFileName.DEFAULT)
+    }
+    var showNameRule by rememberSaveable { mutableStateOf(false) }
+    var showDownloadPathDialog by rememberSaveable { mutableStateOf(false) }
 
     // 15. 音频限制解锁状态
     var isMusicUnlockEnabled by remember {
@@ -391,6 +408,7 @@ fun DashboardScreen(
             customSpeedListStr = current.string("speed_expand_list", defaultValue = "0.5,1.0,1.5,2.0") ?: "0.5,1.0,1.5,2.0"
             isCommentTranslateEnabled = current.boolean("comment_translate_enabled")
             isBackgroundAudioEnabled = current.boolean("background_audio_unlock")
+            balanceLoudness = current.boolean(VideoLoudnessHook.KEY)
             isVideoTranslateEnabled = current.boolean(VideoTranslateHook.KEY_VIDEO_TRANSLATE_ENABLED)
             isCopyCommentTextOnlyEnabled = current.boolean(CommentCopyHook.KEY_COPY_COMMENT_TEXT_ONLY)
             stickerDownloadEnabled = current.boolean(CommentStickerDownloadHook.KEY)
@@ -404,6 +422,8 @@ fun DashboardScreen(
             isAutoScrollUnlockEnabled = current.boolean(AutoScrollHook.KEY_AUTO_SCROLL_UNLOCK)
             isFeedRemoveAdsEnabled = current.boolean(FeedFilterHook.KEY_FEED_REMOVE_ADS)
             isDownloadForceEnabled = current.boolean(DownloadHook.KEY_DOWNLOAD_FORCE_NO_WATERMARK)
+            naming = current.boolean(DownloadFileName.ENABLED)
+            fileRule = current.string(DownloadFileName.RULE) ?: DownloadFileName.DEFAULT
             isDownloadPathEnabled = current.boolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED)
             downloadVideoPath = current.string(DownloadHook.KEY_DOWNLOAD_VIDEO_PATH, defaultValue = DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH)
                             ?: DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH
@@ -684,6 +704,15 @@ fun DashboardScreen(
                 )
             }
             HdrPlaybackSection()
+            PreferenceSection(title = strings.getString(R.string.video_loudness_section)) {
+                CompactPreferenceSwitch(
+                    title = strings.getString(R.string.video_loudness_title),
+                    summary = strings.getString(R.string.video_loudness_summary),
+                    checked = balanceLoudness,
+                    modifier = Modifier.padding(12.dp),
+                    onCheckedChange = { if (saveBoolean(VideoLoudnessHook.KEY, it)) balanceLoudness = it }
+                )
+            }
             HoldSpeedGestureSection()
 
             PreferenceSection(title = strings.getString(R.string.feature_background_audio)) {
@@ -850,7 +879,7 @@ fun DashboardScreen(
         if (category == null || category == SettingsCategory.DOWNLOADS) {
             PreferenceSection(title = strings.getString(R.string.toki_category_downloads)) {
                 SwitchPreferenceItem(
-                    shape = getGroupedShape(0, 3),
+                    shape = getGroupedShape(0, 4),
                     title = strings.getString(R.string.feature_download),
                     summary = strings.getString(R.string.feature_download_summary),
                     checked = isDownloadForceEnabled,
@@ -861,19 +890,26 @@ fun DashboardScreen(
                 )
 
                 DownloadPathCard(
-                    shape = getGroupedShape(1, 3),
+                    shape = getGroupedShape(1, 4),
                     enabled = isDownloadPathEnabled,
                     onEnabledChange = { state ->
-                        isDownloadPathEnabled = state
-                        saveBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED, state)
+                        if (saveBoolean(DownloadHook.KEY_DOWNLOAD_PATH_ENABLED, state)) isDownloadPathEnabled = state
                     },
                     videoPath = downloadVideoPath,
                     imagePath = downloadImagePath,
                     onClick = { showDownloadPathDialog = true }
                 )
 
+                ConfigurablePreferenceItem(
+                    shape = getGroupedShape(2, 4),
+                    title = strings.getString(R.string.download_filename_title),
+                    summary = if (naming) fileRule else strings.getString(R.string.download_filename_summary),
+                    checked = naming,
+                    onCheckedChange = { if (saveBoolean(DownloadFileName.ENABLED, it)) naming = it },
+                    onClick = { showNameRule = true }
+                )
                 SwitchPreferenceItem(
-                    shape = getGroupedShape(2, 3),
+                    shape = getGroupedShape(3, 4),
                     title = strings.getString(R.string.feature_music),
                     summary = strings.getString(R.string.feature_music_summary),
                     checked = isMusicUnlockEnabled,
@@ -1094,6 +1130,15 @@ fun DashboardScreen(
         )
     }
 
+    if (showNameRule) {
+        DownloadNameDialog(fileRule, { showNameRule = false }) { value ->
+            if (saveString(DownloadFileName.RULE, value)) {
+                fileRule = value
+                showNameRule = false
+            }
+        }
+    }
+
     if (showDownloadPathDialog) {
         DownloadPathDialog(
             initialVideoPath = downloadVideoPath,
@@ -1102,13 +1147,21 @@ fun DashboardScreen(
             onSaved = { vPath, iPath ->
                 val sanitizedVideo = DownloadHook.sanitizeRelativePath(vPath, DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH)
                 val sanitizedImage = DownloadHook.sanitizeRelativePath(iPath, DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH)
-                downloadVideoPath = sanitizedVideo
-                downloadImagePath = sanitizedImage
-                if (saveValues(mapOf(DownloadHook.KEY_DOWNLOAD_VIDEO_PATH to sanitizedVideo,
-                    DownloadHook.KEY_DOWNLOAD_IMAGE_PATH to sanitizedImage))) {
+                // A failed refresh still leaves the written config pointing at the new grants.
+                var committed = false
+                val folderEdits = ConfirmedConfigEdits({ values ->
+                    ConfigClient.putValues(context, values)
+                    committed = true
+                }, ::reloadDashboard) { error -> saveError = error != null }
+                val saved = folderEdits.save(mapOf(DownloadHook.KEY_DOWNLOAD_VIDEO_PATH to sanitizedVideo,
+                    DownloadHook.KEY_DOWNLOAD_IMAGE_PATH to sanitizedImage))
+                if (saved) {
+                    downloadVideoPath = sanitizedVideo
+                    downloadImagePath = sanitizedImage
                     showDownloadPathDialog = false
-                    Toast.makeText(context, strings.getString(R.string.download_path_saved), Toast.LENGTH_SHORT).show()
+                    runCatching { Toast.makeText(context, strings.getString(R.string.download_path_saved), Toast.LENGTH_SHORT).show() }
                 }
+                committed
             }
         )
     }
@@ -1685,7 +1738,7 @@ private fun DownloadPathCard(
         title = strings.getString(R.string.download_paths),
         checked = enabled,
         onCheckedChange = onEnabledChange,
-        summary = strings.getString(R.string.download_paths_summary, videoPath, imagePath)
+        summary = strings.getString(R.string.download_paths_summary, DownloadFolder.label(videoPath), DownloadFolder.label(imagePath))
     )
 }
 
@@ -1845,58 +1898,166 @@ private fun VideoDurationAlertCard(
  *     - `io.github.meiyongai.toki.subtitle.ui.screen.DashboardScreen`: 点击自定义保存路径卡片时展示。
  */
 @Composable
+private fun DownloadNameDialog(initial: String, dismiss: () -> Unit, save: (String) -> Unit) {
+    val strings = LocalContext.current.resources
+    var rule by rememberSaveable(initial) { mutableStateOf(initial) }
+    val valid = DownloadFileName.valid(rule)
+    val instant = remember { java.util.Date() }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(strings.getString(R.string.download_filename_title)) },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = rule, onValueChange = { rule = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth(), isError = !valid,
+                    label = { Text(strings.getString(R.string.download_filename_rule)) })
+                if (valid) {
+                    val sample = DownloadFileName.render(rule, "Travel.mp4", "video", "mp4", instant, "5e381abf013b")
+                    Text(strings.getString(R.string.download_filename_preview, sample),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                } else Text(strings.getString(R.string.download_filename_error),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(strings.getString(R.string.download_filename_help),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider()
+                Text(strings.getString(R.string.download_filename_templates), style = MaterialTheme.typography.titleSmall)
+                for (pattern in DownloadFileName.templates) {
+                    OutlinedButton(onClick = { rule = pattern }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (rule == pattern) "✓ $pattern" else pattern)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(enabled = valid, onClick = { save(rule) }) { Text(strings.getString(R.string.common_save)) }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text(strings.getString(R.string.common_cancel)) } }
+    )
+}
+
+@Composable
 fun DownloadPathDialog(
     initialVideoPath: String,
     initialImagePath: String,
     onDismiss: () -> Unit,
-    onSaved: (videoPath: String, imagePath: String) -> Unit
+    onSaved: (videoPath: String, imagePath: String) -> Boolean
 ) {
-    val strings = LocalContext.current.resources
-    var videoPathInput by remember { mutableStateOf(initialVideoPath) }
-    var imagePathInput by remember { mutableStateOf(initialImagePath) }
+    val context = LocalContext.current
+    val strings = context.resources
+    val scope = rememberCoroutineScope()
+    var video by rememberSaveable { mutableStateOf(initialVideoPath) }
+    var image by rememberSaveable { mutableStateOf(initialImagePath) }
+    var videoTree by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    var imageTree by rememberSaveable { mutableStateOf<android.net.Uri?>(null) }
+    var pickingImage by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val embedded = remember { HostSettingsEntry.hasSettingsWindow() }
+    val picked: (android.net.Uri?) -> Unit = { uri ->
+        if (uri == null) busy = false else {
+            val forImage = pickingImage
+            busy = true
+            scope.launch {
+                try {
+                    val folder = withContext(Dispatchers.IO) {
+                        DownloadFolder.select(context.applicationContext, uri, forImage)
+                    }
+                    val treeUri = uri.takeIf { DownloadFolder.tree(folder) }
+                    if (forImage) {
+                        image = if (treeUri != null && treeUri == videoTree) video else folder
+                        imageTree = treeUri
+                    } else {
+                        video = if (treeUri != null && treeUri == imageTree) image else folder
+                        videoTree = treeUri
+                    }
+                    failed = false
+                } catch (_: Exception) {
+                    failed = true
+                } finally { busy = false }
+            }
+        }
+    }
+    val launcher = if (embedded) null else rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree(), picked)
+    fun choose(forImage: Boolean) {
+        if (busy) return
+        busy = true
+        failed = false
+        pickingImage = forImage
+        try {
+            if (embedded) HostSettingsEntry.chooseFolder(picked) else checkNotNull(launcher).launch(null)
+        } catch (_: Exception) {
+            failed = true
+            busy = false
+        }
+    }
+
+    // Legacy paths remain editable without blocking changes to the other category.
+    fun usable(forImage: Boolean, path: String): Boolean =
+        path == (if (forImage) initialImagePath else initialVideoPath) ||
+            (if (forImage) imageTree else videoTree) != null && DownloadFolder.tree(path) ||
+            DownloadFolder.publicFolder("primary:$path", forImage) == path
+
+    @Composable fun location(forImage: Boolean, path: String, change: (String) -> Unit) {
+        val default = if (forImage) DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH else DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH
+        val tree = DownloadFolder.tree(path) && usable(forImage, path)
+        OutlinedTextField(
+            value = if (tree) DownloadFolder.label(path) else path, readOnly = tree, enabled = !busy,
+            isError = !usable(forImage, path),
+            onValueChange = change,
+            label = { Text(strings.getString(if (forImage) R.string.download_image_path else R.string.download_video_path)) },
+            placeholder = { Text(default) },
+            singleLine = true, modifier = Modifier.fillMaxWidth()
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(enabled = !busy, onClick = { choose(forImage) }) {
+                Text(strings.getString(R.string.download_pick_folder))
+            }
+            TextButton(enabled = !busy && path != default, onClick = { change(default); failed = false }) {
+                Text(strings.getString(R.string.download_default_folder))
+            }
+        }
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(strings.getString(R.string.download_paths)) },
         text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                OutlinedTextField(
-                    value = videoPathInput,
-                    onValueChange = { videoPathInput = it },
-                    label = { Text(strings.getString(R.string.download_video_path)) },
-                    placeholder = { Text(DownloadHook.DEFAULT_VIDEO_RELATIVE_PATH) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = imagePathInput,
-                    onValueChange = { imagePathInput = it },
-                    label = { Text(strings.getString(R.string.download_image_path)) },
-                    placeholder = { Text(DownloadHook.DEFAULT_IMAGE_RELATIVE_PATH) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = strings.getString(R.string.download_path_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                location(false, video) { video = it; videoTree = null; failed = false }
+                location(true, image) { image = it; imageTree = null; failed = false }
+                Text(strings.getString(R.string.download_folder_help), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (failed) Text(strings.getString(R.string.download_folder_error),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            Button(
-                onClick = { onSaved(videoPathInput, imagePathInput) },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-            ) {
-                Text(strings.getString(R.string.common_save))
-            }
+            Button(enabled = !busy && usable(false, video) && usable(true, image), onClick = {
+                val values = mapOf(DownloadHook.KEY_DOWNLOAD_VIDEO_PATH to video,
+                    DownloadHook.KEY_DOWNLOAD_IMAGE_PATH to image)
+                if (runCatching { io.github.meiyongai.toki.subtitle.provider.ConfigSchema.validate(values) }.isFailure) {
+                    failed = true
+                    return@Button
+                }
+                val picks = buildMap {
+                    videoTree?.let { put(video, it) }
+                    imageTree?.let { put(image, it) }
+                }
+                busy = true
+                scope.launch {
+                    try {
+                        failed = !DownloadFolder.persist(context.applicationContext, picks) { onSaved(video, image) }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed = true
+                    } finally { busy = false }
+                }
+            }) { Text(strings.getString(R.string.common_save)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.getString(R.string.common_cancel))
-            }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(strings.getString(R.string.common_cancel)) }
         }
     )
 }

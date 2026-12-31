@@ -44,7 +44,8 @@ class CommentTranslationSessionTest {
         }
         fun answer(text: String) { callbacks.last()(text); advance(150) }
         override fun enabled() = setting
-        override fun scope() = scope.takeIf { available }
+        var scopeReads = 0
+        override fun scope() = scope.takeIf { scopeReads++; available }
         override fun model(cell: Any) = (cell as Cell).model.takeIf { ready }
         override fun video(cell: Any) = (cell as Cell).video
         override fun read(model: Any) = (model as Model).let {
@@ -1020,5 +1021,332 @@ class CommentTranslationSessionTest {
         assertEquals(1, requests.size)
         assertEquals(1, saved.size)
         assertTrue(cell.attempts in 1..6)
+    }
+
+    @Test fun lostContextAtDeliveryRecoversWithoutAConfigurationEventOrAnotherBind() {
+        repeat(3) { loss ->
+            with(Fixture()) {
+                val cell = Cell(Model("first"))
+                session.bind(cell)
+                advance()
+                when (loss) {
+                    0 -> available = false
+                    1 -> ready = false
+                    else -> setting = null
+                }
+                answer("失效")
+                assertTrue(saved.isEmpty())
+                assertEquals("first", cell.text)
+                available = true
+                ready = true
+                setting = true
+                advance(3000)
+                assertEquals(listOf("first", "first"), requests)
+                answer("恢复")
+                assertEquals("恢复", cell.marked)
+                assertEquals(listOf("恢复"), saved)
+            }
+        }
+    }
+
+    @Test fun queuedReplySkippedDuringScopeLossRecoversAlongsideAnActiveRow() = with(Fixture()) {
+        val first = Cell(Model("first"))
+        val reply = Cell(Model("reply", video = ""))
+        session.bind(first)
+        advance()
+        session.bind(reply)
+        advance()
+        available = false
+        advance(160)
+        assertEquals(listOf("first"), requests)
+        available = true
+        callbacks.first()("首条")
+        advance(3000)
+        assertEquals(listOf("first", "reply"), requests)
+        answer("回复")
+        assertEquals("首条", first.text)
+        assertEquals("回复", reply.marked)
+    }
+
+    @Test fun missingScopeOrHolderDuringDelayedPaintUsesReadyResultWithoutNetwork() {
+        repeat(3) { loss ->
+            with(Fixture()) {
+                val cell = Cell(Model("first", existing = "原生"))
+                cell.bodyReady = false
+                session.bind(cell)
+                advance()
+                when (loss) {
+                    0 -> available = false
+                    1 -> ready = false
+                    else -> setting = null
+                }
+                cell.bodyReady = true
+                advance(170)
+                assertEquals("first", cell.text)
+                available = true
+                ready = true
+                setting = true
+                advance(3000)
+                assertEquals("原生", cell.marked)
+                assertTrue(requests.isEmpty())
+            }
+        }
+    }
+
+    @Test fun rejectedCallbackDoesNotResendAfterRecyclingDisablingOrChangingIdentity() {
+        repeat(10) { change ->
+            with(Fixture()) {
+                val cell = Cell(Model("first"))
+                session.bind(cell)
+                advance()
+                available = false
+                answer("失效")
+                available = true
+                when (change) {
+                    0 -> setting = false
+                    1 -> scope = scope.copy(account = "b".repeat(64))
+                    2 -> scope = scope.copy(target = "ja")
+                    3 -> scope = scope.copy(playback = 2)
+                    4 -> cell.model.source = "edited"
+                    5 -> cell.model = Model("first")
+                    6 -> session.unbind(cell)
+                    7 -> session.close()
+                    8 -> session.chooseOriginal("first", true)
+                    9 -> { available = false; advance(20000); available = true }
+                }
+                advance(30000)
+                assertTrue(saved.isEmpty())
+                assertNull(cell.marked)
+                assertEquals("first", cell.text)
+                assertEquals(listOf("first"), requests)
+            }
+        }
+    }
+
+    @Test fun nativeResultArrivingDuringRecoveryTakesPrecedenceOverResending() = with(Fixture()) {
+        val cell = Cell(Model("first"))
+        session.bind(cell)
+        advance()
+        available = false
+        answer("失效")
+        cell.model.existing = "原生"
+        available = true
+        advance(3000)
+        assertEquals("原生", cell.marked)
+        assertTrue(saved.isEmpty())
+        assertEquals(listOf("first"), requests)
+    }
+
+    @Test fun repeatedSilentLossCannotRestartTranslationIndefinitely() = with(Fixture()) {
+        val cell = Cell(Model("first"))
+        session.bind(cell)
+        advance()
+        repeat(6) {
+            available = false
+            answer("失效")
+            available = true
+            // Reply before the separate 6 s transport timeout can trigger a network retry.
+            advance(2000)
+        }
+        advance(30000)
+        assertEquals(listOf("first", "first", "first"), requests)
+        assertTrue(saved.isEmpty())
+        assertEquals("first", cell.text)
+    }
+
+    @Test fun explicitOriginalWaitsForAReadyScopeButNeverSendsAgain() = with(Fixture()) {
+        val cell = Cell(Model("first", existing = "译文"))
+        session.bind(cell)
+        advance()
+        cell.bodyReady = false
+        session.chooseOriginal("first", true)
+        available = false
+        advance(200)
+        cell.bodyReady = true
+        available = true
+        advance(2000)
+        assertEquals("first", cell.text)
+        assertTrue(cell.seeTranslation)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun expiredOrRecycledDelayedPaintNeverBecomesValidAgain() {
+        repeat(3) { change ->
+            with(Fixture()) {
+                val cell = Cell(Model("first", existing = "原生"))
+                cell.bodyReady = false
+                session.bind(cell)
+                advance()
+                val old = cell.model
+                val originalScope = scope
+                when (change) {
+                    0 -> cell.model = Model("first")
+                    1 -> scope = scope.copy(playback = 2)
+                    else -> setting = false
+                }
+                advance(200)
+                cell.model = old
+                scope = originalScope
+                setting = true
+                cell.bodyReady = true
+                advance(20000)
+                assertEquals("first", cell.text)
+                assertNull(cell.marked)
+                assertTrue(requests.isEmpty())
+            }
+        }
+    }
+
+    @Test fun pageAndTwoHoldersRecoverUsingOneFreshRequest() = with(Fixture()) {
+        val first = Cell(Model("first"))
+        val second = Cell(Model("first"))
+        val page = Model("first")
+        session.bind(first)
+        session.bind(second)
+        session.response(listOf(page))
+        advance()
+        available = false
+        answer("失效")
+        available = true
+        advance(1500)
+        assertEquals(listOf("first", "first"), requests)
+        answer("恢复")
+        assertEquals("恢复", first.marked)
+        assertEquals("恢复", second.marked)
+        assertEquals(listOf("恢复"), saved)
+    }
+
+    @Test fun recoveryKeepsOnlySegmentsAcceptedBeforeSilentScopeLoss() = with(Fixture()) {
+        val cell = Cell(Model("part", source = "x".repeat(750)))
+        session.bind(cell)
+        advance()
+        answer("第一段")
+        val first = requests.first()
+        val last = requests.last()
+        assertNotEquals(first, last)
+        available = false
+        answer("失效")
+        assertTrue(saved.isEmpty())
+        assertNull(cell.marked)
+        available = true
+        advance(2000)
+        assertEquals(listOf(first, last, last), requests)
+        answer("第二段")
+        assertEquals("第一段\n第二段", cell.marked)
+        assertEquals(listOf(cell.marked), saved)
+    }
+
+    @Test fun acceptedSegmentsNeverCrossPlaybackOrConsentReset() {
+        repeat(2) { change ->
+            with(Fixture()) {
+                val cell = Cell(Model("part", source = "x".repeat(750)))
+                session.bind(cell)
+                advance()
+                answer("旧段")
+                available = false
+                answer("失效")
+                if (change == 0) {
+                    scope = scope.copy(playback = 2)
+                } else {
+                    setting = false
+                    session.configurationChanged()
+                    setting = true
+                }
+                available = true
+                session.configurationChanged()
+                advance(1000)
+                assertEquals(requests.first(), requests.last())
+                assertEquals(3, requests.size)
+                assertFalse(cell.text.contains("旧段"))
+                assertTrue(saved.isEmpty())
+            }
+        }
+    }
+
+    @Test fun freshResultValidatesScopeOnceRegardlessOfDuplicateHolderCount() {
+        fun count(size: Int): Int = with(Fixture()) {
+            val cells = List(size) { Cell(Model("first")) }
+            cells.forEach { session.bind(it) }
+            advance()
+            scopeReads = 0
+            answer("译文")
+            assertTrue(cells.all { it.marked == "译文" })
+            scopeReads
+        }
+        assertEquals(count(1), count(4))
+    }
+
+    @Test fun temporaryIdsAreVisibleOnlyNeverStoredAndNeverShared() {
+        for (id in listOf("", "0")) with(Fixture()) {
+            val cell = Cell(Model(id, "fresh", existing = "stale"))
+            session.response(listOf(cell.model))
+            advance()
+            assertTrue(requests.isEmpty())
+            session.bind(cell)
+            advance()
+            answer("新")
+            assertEquals("新", cell.text)
+            session.toggle(cell, true)
+            assertEquals("fresh", cell.text)
+            session.bind(cell)
+            advance()
+            assertEquals("fresh", cell.text)
+            cell.model = Model(id, "fresh")
+            session.bind(cell)
+            advance()
+            assertEquals(2, requests.size)
+            answer("另一条")
+            assertEquals("另一条", cell.text)
+            assertTrue(saved.isEmpty())
+        }
+    }
+
+    @Test fun unchangedNativeSlotCannotOverrideEditedSourceWithSameId() = with(Fixture()) {
+        val cell = Cell(Model("c", "first", existing = "第一"))
+        session.bind(cell)
+        advance()
+        assertEquals("第一", cell.text)
+        cell.model = Model("c", "second", existing = "第一")
+        cell.text = "second"
+        session.bind(cell)
+        advance()
+        assertEquals(listOf("second"), requests)
+        answer("第二")
+        assertEquals("第二", cell.text)
+        cell.text = "second"
+        session.bind(cell)
+        advance()
+        assertEquals("第二", cell.text)
+    }
+
+    @Test fun hostRestoringSourceBetweenSegmentsDoesNotLoseFinalTranslation() = with(Fixture()) {
+        val cell = Cell(Model("long", source = "x".repeat(750)))
+        session.bind(cell)
+        advance()
+        answer("第一段")
+        assertNull(cell.marked)
+        cell.text = cell.model.source
+        answer("第二段")
+        assertEquals("第一段\n第二段", cell.text)
+        assertEquals(cell.text, cell.marked)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun completedPreviewCannotReplaceAnEditOrAnExplicitOriginalChoice() {
+        repeat(2) { kind -> with(Fixture()) {
+            val cell = Cell(Model("long", source = "x".repeat(750)))
+            session.bind(cell)
+            advance()
+            answer("第一段")
+            if (kind == 0) cell.text = "unrelated edit" else {
+                session.chooseOriginal("long", true)
+                cell.text = cell.model.source
+            }
+            val expected = cell.text
+            answer("第二段")
+            advance(20000)
+            assertEquals(expected, cell.text)
+            assertNull(cell.marked)
+        } }
     }
 }

@@ -5,7 +5,9 @@
     <string name="release_root_only_message">"Module features require Root and LSPosed. Opening TikTok needs no special permission. You can stop or restart it with Shizuku (ADB). A framework connection or ADB access alone cannot confirm module injection."</string>
     <string name="app_update_title">"App updates"</string>
     <string name="app_update_manual">"Check for updates"</string>
-    <string name="app_update_policy">"Checks once when first opened, then at most monthly when Toki is opened. Each new version is announced once. No update means no automatic notice."</string>
+    <string name="app_update_policy">"Each time you open Toki or TikTok, Toki checks for a stable release. Close the notice to see it again next time, or skip just that version. You can still check manually."</string>
+    <string name="app_update_ignore">"Skip this version"</string>
+    <string name="app_update_ignore_failed">"Could not save your choice. Try again."</string>
     <string name="app_update_checking">"Checking for updates…"</string>
     <string name="app_update_latest">"You are using the latest available stable version."</string>
     <string name="app_update_failed">"Could not check. You can try again manually later."</string>
@@ -14,5 +16,5 @@
     <string name="app_update_notes_empty">"No detailed release notes were provided."</string>
     <string name="app_update_open">"View update and download"</string>
     <string name="app_update_current_notes">"Changes in this version"</string>
-    <string name="app_update_current_body">"New: Open TikTok without special permission. Use Shizuku (ADB) to stop or restart it. Monthly, one-time update notices and manual checking, with release notes.\nFixes: Toki companion connection recovery and configuration acknowledgment, caption recovery after empty expanded frames, and indexed comment reading to reduce repeated scans.\nKnown limitation: Module features require Root and LSPosed. A framework connection or ADB access alone cannot confirm module injection. Rootless injection remains unverified. Compatibility varies by TikTok version."</string>
+    <string name="app_update_current_body">"Balance video loudness, track offline comment progress and choose download folders and file name templates. Toki checks for updates when you open either app. Reopen TikTok to load the updated module."</string>
 </resources>

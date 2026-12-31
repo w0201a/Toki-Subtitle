@@ -1,5 +1,5 @@
 param([string]$ApiAar)
-$workers = if ($env:TOKI_BUILD_WORKERS -match '^[1-9][0-9]?$') { [int]$env:TOKI_BUILD_WORKERS } else { 1 }
+$workers = if ($env:TOKI_BUILD_WORKERS -match '^[1-9][0-9]?$') { [Math]::Min(2, [int]$env:TOKI_BUILD_WORKERS) } else { 2 }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 # A local build must not bypass the user's basic-check-before-compilation gate.

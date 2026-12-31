@@ -119,6 +119,77 @@ class TemplateAnchorContractTest {
         assertNull(contract.current(owner))
     }
 
+    open class Slot(val root: FrameLayout, var model: Any?) {
+        var key = "fx"
+        var business = "fx"
+        fun getContentView(): View = root
+        fun getItem(): Any? = model
+        fun c2(): String = key
+        fun onViewCreated(view: View) = Unit
+        fun i4(value: Any) = Unit
+        fun unBind() = Unit
+        fun onDestroyView() = Unit
+    }
+    class ButtonSlot(root: FrameLayout, model: Params, @JvmField var LLJLL: android.view.ViewGroup) : Slot(root, model) {
+        fun lq(): String = business
+    }
+    class TagSlot(root: FrameLayout, model: Params, @JvmField var LLLF: View) : Slot(root, model) {
+        fun vq(): String = business
+    }
+    @Test fun standardButtonAndTagRequireTheExactSlotChildAndOneMatchingAnchor() {
+        val root = frame()
+        val view = frame().apply { id = 2131390548 }.also(root::addView)
+        val anchor = Anchor(28, "fx")
+        val video = Video()
+        val model = Params(video)
+        for (owner in listOf(ButtonSlot(root, model, view), TagSlot(root, model, view))) {
+            val contract = TemplateAnchorContract.standardSlot(owner.javaClass, owner is ButtonSlot,
+                Params::class.java, Anchor::class.java, Video::class.java, setOf(28, 106))
+            video.anchors = listOf(anchor, Anchor(1, "ordinary"))
+            val actual = checkNotNull(contract.current(owner))
+            assertSame(view, actual.root)
+            assertSame(anchor, actual.identity)
+            assertSame(video, actual.context)
+            assertTrue(actual.target)
+            assertEquals(io.github.meiyongai.toki.subtitle.model.LayoutElement.ANCHOR_EFFECT, actual.element)
+            owner.business = "ordinary"
+            assertNull(contract.current(owner))
+            owner.business = "fx"
+            view.id = View.NO_ID
+            assertNull(contract.current(owner))
+            view.id = 2131390548
+            root.removeView(view)
+            assertNull(contract.current(owner))
+            root.addView(view)
+            video.anchors = listOf(anchor, Anchor(106, "fx"))
+            assertNull(contract.current(owner))
+            video.anchors = listOf(Anchor(1, "fx"), Anchor(28, "elsewhere"))
+            assertNull(contract.current(owner))
+            owner.model = Any()
+            assertNull(contract.current(owner))
+        }
+    }
+    @Test fun standardTagReleaseAndRebindingRestoreTheNativeView() {
+        val root = frame()
+        val view = frame().apply { id = 2131390548 }.also(root::addView)
+        val video = Video().apply { anchors = listOf(Anchor(106, "fx")) }
+        val owner = TagSlot(root, Params(video), view)
+        val contract = TemplateAnchorContract.standardSlot(TagSlot::class.java, false, Params::class.java,
+            Anchor::class.java, Video::class.java, setOf(106))
+        val bindings = TemplateRootBindings(CleanViewGate(), contract::current)
+        bindings.configure(true)
+        bindings.observe(owner, contract.current(owner))
+        assertEquals(View.GONE, view.visibility)
+        assertEquals(View.VISIBLE, root.visibility)
+        bindings.configure(false)
+        assertEquals(View.VISIBLE, view.visibility)
+        bindings.configure(true)
+        assertEquals(View.GONE, view.visibility)
+        owner.model = Params(Video().apply { anchors = listOf(Anchor(1, "fx")) })
+        bindings.observe(owner, contract.current(owner))
+        assertEquals(View.VISIBLE, view.visibility)
+        bindings.close()
+    }
     class Business(var anchors: List<Anchor>) { fun eb(): List<Anchor> = anchors }
     class LegacyDrawing(val view: View) { fun rootView(): View = view }
     class BindInput

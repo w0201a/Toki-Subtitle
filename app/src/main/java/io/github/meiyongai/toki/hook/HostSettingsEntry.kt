@@ -26,6 +26,45 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
         app.registerActivityLifecycleCallbacks(this)
         PanoramaDownloadMenu.attach(module, app.classLoader)
     }
+    private const val FOLDER_REQUEST = 0x6471
+    private val resultHooks = mutableSetOf<java.lang.reflect.Method>()
+    private var folderOwner: Activity? = null
+    private var folderResult: ((android.net.Uri?) -> Unit)? = null
+
+    internal fun hasSettingsWindow() = dialogActivity != null && dialog?.isShowing == true
+
+    /** The embedded settings window has no ActivityResultRegistry of its own.
+     * Only intercept our exact request from the activity that launched it. */
+    @Suppress("DEPRECATION")
+    internal fun chooseFolder(result: (android.net.Uri?) -> Unit) {
+        val activity = checkNotNull(dialogActivity)
+        check(folderOwner == null && !activity.isFinishing && !activity.isDestroyed)
+        val method = generateSequence<Class<*>>(activity.javaClass) { it.superclass }
+            .mapNotNull { type -> runCatching { type.getDeclaredMethod("onActivityResult",
+                Integer.TYPE, Integer.TYPE, android.content.Intent::class.java) }.getOrNull() }.first()
+        if (method !in resultHooks) {
+            module.trackHook("HostFolderPicker", method, requiresConfiguration = false).intercept { chain ->
+                if (folderOwner == null || chain.thisObject !== folderOwner || chain.args[0] != FOLDER_REQUEST)
+                    return@intercept chain.proceed()
+                val callback = folderResult
+                folderOwner = null
+                folderResult = null
+                callback?.invoke(if (chain.args[1] == Activity.RESULT_OK) (chain.args[2] as? android.content.Intent)?.data else null)
+                null
+            }
+            resultHooks.add(method)
+        }
+        folderOwner = activity
+        folderResult = result
+        try {
+            activity.startActivityForResult(android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT_TREE), FOLDER_REQUEST)
+        } catch (e: Exception) {
+            folderOwner = null
+            folderResult = null
+            throw e
+        }
+    }
+
     fun openSubtitle(activity: Activity) = open(activity, subtitleOnly = true)
     internal fun showMessage(message: Int) {
         fun show() {
@@ -282,6 +321,7 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
         fun removeEntry() { entry?.let { (it.parent as? ViewGroup)?.removeView(it) }; entry = null }
     }
     override fun onActivityResumed(activity: Activity) {
+        HostUpdateNotice.resume(activity)
         val method=activity.javaClass.getMethod("dispatchTouchEvent", MotionEvent::class.java)
         if(hooked.add(method)) HookRuntime.install("HostSettingsEntry:${method.declaringClass.name}") {
             module.trackHook("HostSettingsEntry:${method.declaringClass.name}", method, requiresConfiguration = false).intercept { chain ->
@@ -304,13 +344,20 @@ internal object HostSettingsEntry : Application.ActivityLifecycleCallbacks {
         page.onGlobalLayout()
     }
     override fun onActivityPaused(activity: Activity) {
+        HostUpdateNotice.pause(activity)
         pages.remove(activity)?.let { activity.window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(it);it.dispose() }
         PageCleanupHook.layoutChanged()
-        if(dialogActivity===activity) dialog?.dismiss()
+        if (dialogActivity === activity && folderOwner !== activity) dialog?.dismiss()
     }
-    override fun onActivityDestroyed(activity: Activity) = onActivityPaused(activity)
+    override fun onActivityDestroyed(activity: Activity) {
+        if (folderOwner === activity) {
+            folderOwner = null
+            folderResult = null
+        }
+        onActivityPaused(activity)
+    }
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-    override fun onActivityStarted(activity: Activity) = Unit
-    override fun onActivityStopped(activity: Activity) = Unit
+    override fun onActivityStarted(activity: Activity) = HostUpdateNotice.start(activity)
+    override fun onActivityStopped(activity: Activity) = HostUpdateNotice.stop(activity)
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 }

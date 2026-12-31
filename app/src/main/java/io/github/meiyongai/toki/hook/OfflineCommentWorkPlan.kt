@@ -62,6 +62,17 @@ internal object OfflineCommentWorkPlan {
     data class Job(val key: String, val firstPage: Boolean, val sourceReady: Boolean, val translationReady: Boolean,
         val retryAt: Long, val lastRun: Long, val mediaReady: Boolean = true)
     fun batch(jobs: List<Job>, lane: Lane, now: Long) = ordered(jobs, lane, now).take(BATCH_SIZE)
+
+    // New registrations must not sit behind every deep page across 60+ videos.
+    // Give already admitted first pages priority, then take one bounded slice
+    // of the backlog before reading the durable queue again. The transient
+    // last-run clock rotates the slice without another full preferences sync.
+    fun window(jobs: List<Job>, lane: Lane, now: Long): List<Job> {
+        val ordered = ordered(jobs, lane, now)
+        if (lane != Lane.SOURCE) return ordered
+        val first = ordered.indexOfFirst { it.firstPage }
+        return if (first < 0) ordered else ordered.take(first + BATCH_SIZE * 2)
+    }
     fun ordered(jobs: List<Job>, lane: Lane, now: Long): List<Job> = jobs.asSequence()
         .filter { when (lane) { Lane.SOURCE -> !it.sourceReady; Lane.TRANSLATION -> it.firstPage && !it.translationReady; Lane.MEDIA -> it.firstPage && !it.mediaReady } }
         .filter { it.retryAt <= now }

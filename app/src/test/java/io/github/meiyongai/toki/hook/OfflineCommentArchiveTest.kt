@@ -164,4 +164,156 @@ class OfflineCommentArchiveTest {
         assertEquals("译文", read.translation); assertEquals(listOf(asset), read.media)
     }
 
+
+    private fun dropPage(video: String, cursor: Long, root: String = "") {
+        val dir = java.io.File(context.noBackupFilesDir, "toki-offline-comments-v2/" + CommentSnapshotStore.key(account, video))
+        val pages = org.json.JSONObject(java.io.File(dir, "index.json").readText()).getJSONObject("pages")
+        val key = pages.keys().asSequence().single {
+            pages.getJSONObject(it).getLong("cursor") == cursor && pages.getJSONObject(it).getString("root") == root
+        }
+        check(java.io.File(dir, "$key.bin").delete())
+    }
+    @Test fun missingSecondPageCanBeReplacedWithoutLosingTheTranslatedFirstPage() {
+        val video = "lost-second"
+        val old = page(video, listOf(row("a")), true, 20L, 2L)
+        val later = page(video, listOf(row("b")), total = 2L)
+        OfflineCommentArchive.save(context, old, 0)
+        OfflineCommentArchive.save(context, later, 20)
+        dropPage(video, 20)
+        val hole = OfflineCommentArchive.inspect(context, account, video, OfflineCommentBudget.Quotas())
+        assertEquals(OfflineCommentArchive.Page(20, ""), hole.missing)
+        assertEquals(listOf("a"), hole.window!!.snapshot.rows.map { it.id })
+        assertNull(OfflineCommentArchive.page(context, account, video, 20))
+        OfflineCommentArchive.save(context, later, 20)
+        val result = OfflineCommentArchive.scoped(context, account, video, OfflineCommentBudget.Quotas())!!
+        assertEquals(listOf("a","b"), result.snapshot.rows.map { it.id })
+        assertEquals("译文", result.snapshot.rows.first().translation)
+    }
+
+
+    @Test fun missingReplyAndMissingFirstPageNeverPassAnAudit() {
+        val limits = OfflineCommentBudget.Quotas(3, 2, 2)
+        val video = "hole"
+        OfflineCommentArchive.save(context, page(video, listOf(row("a").copy(replyCount = 3, mediaKnown = true))), 0)
+        OfflineCommentArchive.save(context, page(video, listOf(row("b", "a").copy(mediaKnown = true))), 0, "a")
+        dropPage(video, 0, "a")
+        val missing = OfflineCommentArchive.inspect(context, account, video, limits)
+        assertEquals(OfflineCommentArchive.Page(0, "a"), missing.missing)
+        assertTrue(missing.window!!.hasFirstPage)
+        assertEquals(OfflineCommentDownloadProgress.Coverage.SHORT_REPLIES,
+            OfflineCommentDownloadProgress.assess(missing.window, limits, org.json.JSONObject()))
+        dropPage(video, 0)
+        val empty = OfflineCommentArchive.inspect(context, account, video, limits)
+        assertEquals(OfflineCommentArchive.Page(0, ""), empty.missing)
+        assertNull(empty.window)
+    }
+
+    @Test fun corruptPageIsNotAnAbsentPageAndCannotBeSilentlyOverwritten() {
+        val video = "corrupt"
+        val original = page(video, listOf(row("a")))
+        OfflineCommentArchive.save(context, original, 0)
+        val dir = java.io.File(context.noBackupFilesDir, "toki-offline-comments-v2/" + CommentSnapshotStore.key(account, video))
+        val file = dir.listFiles()!!.single { it.extension == "bin" }
+        file.writeBytes(byteArrayOf(5, 6))
+        assertTrue(runCatching { OfflineCommentArchive.save(context, original, 0) }.isFailure)
+        assertArrayEquals(byteArrayOf(5, 6), file.readBytes())
+    }
+
+    @Test fun theLastStoredOffsetsBoundRecoveryIndependentlyForMainAndReplyPages() {
+        val video = "cursor-bounds"
+        val root = row("a").copy(replyCount = 5, mediaKnown = true)
+        val q = OfflineCommentBudget.Quotas(50, 10, 10)
+        fun save(cursor: Long, next: Long, thread: String = "") {
+            val rows = if (thread.isEmpty()) listOf(root) else listOf(row("child", thread).copy(mediaKnown = true))
+            OfflineCommentArchive.save(context, page(video, rows, true, next, 10), cursor, thread)
+        }
+        save(40, 40)
+        save(0, 40)
+        save(15, 10, "a")
+        save(0, 15, "a")
+        val audit = OfflineCommentArchive.inspect(context, account, video, q)
+        assertNull(audit.missing)
+        val win = audit.window!!
+        assertEquals(40L, win.lastMainCursor)
+        assertEquals(15L, win.lastReplyCursors["a"])
+        val job = org.json.JSONObject().put("sourceReady",true).put("translationReady",true)
+            .put("state","partial").put("sourceNoGrowth",3).put("cursor",0L)
+            .put("stalledReplies", org.json.JSONObject().put("a",true))
+        assertFalse(OfflineCommentDownloadProgress.resumeLegacyStall(job,win,q))
+        save(15, 30, "a")
+        val fixed = OfflineCommentArchive.inspect(context, account, video, q).window!!
+        assertTrue(OfflineCommentDownloadProgress.resumeLegacyStall(job,fixed,q))
+        assertTrue(job.getBoolean("rootPhase"))
+        assertTrue(job.getBoolean("sourceIncomplete"))
+        assertEquals(30L,job.getJSONArray("roots").getJSONObject(0).getLong("cursor"))
+    }
+
+    @Test fun twentyPendingPageCommitsDoNotRewriteUnchangedManifest() {
+        val video = "pending-noop"
+        val dir = java.io.File(context.noBackupFilesDir, "toki-offline-comments-v2/" + CommentSnapshotStore.key(account, video))
+        val index = java.io.File(dir, "index.json")
+        fun status(limit: Int = 50, limited: Boolean = false) =
+            OfflineCommentArchive.sourceStatus(context, account, video, limit, limited, "pending")
+        var redundant = 0
+        repeat(20) { i ->
+            OfflineCommentArchive.save(context, page(video, listOf(row("c$i"))), i.toLong(), verifiedReplyTotals = true)
+            assertTrue(index.setLastModified(1000000L))
+            val timestamp = index.lastModified()
+            status()
+            if (i > 0 && index.lastModified() != timestamp) redundant++
+        }
+        assertEquals(0, redundant)
+        assertEquals(20, OfflineCommentArchive.window(context, account, video)!!.snapshot.rows.size)
+        status(60, true)
+        fun meta() = org.json.JSONObject(index.readText())
+        assertEquals(60, meta().getInt("cacheLimit"))
+        assertTrue(meta().getBoolean("limited"))
+        OfflineCommentArchive.status(context, account, video, "failed", "retry")
+        status(60, true)
+        assertEquals("", meta().getString("detail"))
+        assertEquals("pending", meta().getString("state"))
+        status(60, false)
+        assertFalse(meta().getBoolean("limited"))
+        index.writeText(meta().apply { remove("limited"); remove("detail") }.toString())
+        status(60)
+        assertFalse(meta().getBoolean("limited"))
+        assertEquals("", meta().getString("detail"))
+    }
+
+
+    @Test fun lastMainCountIsIndependentOfPeakAndReplyTotals() {
+        val video = "peak-versus-last"
+        fun root(id: String) = row(id).copy(mediaKnown = true)
+        OfflineCommentArchive.save(context, page(video, listOf(root("c")), true, 20L, 8), 0)
+        OfflineCommentArchive.save(context, page(video, listOf(root("d")), total = 2), 20)
+        OfflineCommentArchive.save(context, page(video, listOf(row("r","c").copy(mediaKnown = true)), total = 85), 0, "c")
+        val limit = OfflineCommentBudget.Quotas(20, 20, 10)
+        val window = OfflineCommentArchive.scoped(context, account, video, limit)!!
+        assertEquals(8L, window.snapshot.total)
+        assertEquals(2L, window.lastMainTotal)
+        assertEquals(OfflineCommentDownloadProgress.Coverage.SHORT_MAIN,
+            OfflineCommentDownloadProgress.assess(window, limit, org.json.JSONObject()))
+        val job = org.json.JSONObject()
+        OfflineCommentDownloadProgress.recordCoverage(job, OfflineCommentDownloadProgress.Coverage.SHORT_MAIN, window)
+        assertEquals("lower", job.getString("endComparison"))
+    }
+
+    @Test fun verifiedMainSkipsOldRepliesExceptForMissingMedia() {
+        val video = "metadata-check"
+        val archive = OfflineCommentArchive
+        val main = row("a").copy(mediaKnown = true)
+        val reply = row("r","a")
+        archive.save(context, page(video, listOf(main)), 0L, verifiedReplyTotals = true)
+        archive.save(context, page(video, listOf(reply)), 4L, "a")
+        fun pending(selected: List<OfflineCommentData.Row>) =
+            archive.metadataPage(context, account, video, 20, selected = selected)
+        assertEquals(OfflineCommentArchive.Page(4L, "a"), pending(listOf(main, reply)))
+        val selected = listOf(main, reply.copy(mediaKnown = true))
+        assertNull(pending(selected))
+        val other = row("b").copy(mediaKnown = true)
+        archive.save(context, page(video, listOf(other)), 10L)
+        assertEquals(OfflineCommentArchive.Page(10L, ""), pending(selected + other))
+        assertNull(pending(selected))
+    }
+
 }

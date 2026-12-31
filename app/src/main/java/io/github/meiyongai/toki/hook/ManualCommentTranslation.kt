@@ -34,12 +34,24 @@ internal class ManualCommentTranslation(
     private val pump = Runnable { next() }
     private val completions = mutableSetOf<Runnable>()
 
-    fun start(text: String) {
+    // Only the automatic queue takes snapshots, after accepting a segment
+    // under its live identity. Never include an unvalidated callback.
+    class Progress(val source: String, val results: List<String?>)
+    fun progress() = Progress(source, segments.map { it.result })
+
+    fun start(text: String) = start(text, null)
+
+    fun start(text: String, accepted: Progress?) {
         check(!closed)
         require(text.length in 1..MAX_SOURCE_LENGTH)
         cancelPending()
         source = text
         segments = ChunkedDescriptionTranslation.split(text).map(::Segment)
+        if (accepted != null && accepted.source == text && accepted.results.size == segments.size) {
+            segments.forEachIndexed { i, segment ->
+                accepted.results[i]?.let { segment.result = it; segment.done = true }
+            }
+        }
         val token = generation
         publish()
         if (!closed && generation == token) post(pump, 0)

@@ -34,7 +34,7 @@
     <string name="host_su_denied">未获得 Root 授权。可检查权限或手动重试。</string>
     <string name="host_su_stop_failed">无法结束 TikTok，请检查 Root 授权。</string>
     <string name="host_permission_scope">启动 TikTok 无需授权。获得权限不能证明模块已注入。</string>
-    <string name="toki_current_changes">首页顶部可查看版本和检查更新，日志与诊断收为一行。开启字幕翻译时，跟随原生样式也能拖动字幕，保留方向锁。重新打开 TikTok 后加载新版模块。</string>
+    <string name="toki_current_changes">"新增视频响度平衡、离线评论进度、下载目录选择和六个命名模板。改进折叠评论翻译和视频选流。每次打开 Toki 或 TikTok 都会检查更新，可单独跳过本次提醒。重新打开 TikTok 后加载新版模块。"</string>
     <string name="toki_sample_running">正在采样…</string>
     <string name="toki_sample_start">手动采样</string>
     <string name="toki_sample_report">性能采样</string>

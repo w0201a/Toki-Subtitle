@@ -4,6 +4,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OfflineCommentWorkPlanTest {
+    @Test fun backfillDeduplicatesSixtyFiveVideosAndContinuesAfterOneBadRecord() {
+        val found = mutableListOf<Int>()
+        val rows = (0..64).toList()
+        val scan = OfflineCommentBackfill.visit(rows + rows.reversed(), { true }, { it.toString() }) {
+            if (it == 2) error("corrupt record")
+            found += it as Int
+        }
+        assertEquals(65, scan.videos)
+        assertTrue(scan.failed)
+        assertEquals(rows - 2, found)
+        assertEquals(4_000L, OfflineCommentBackfill.retryAfter(0, scan.videos, scan.failed))
+        assertEquals(20_000L, OfflineCommentBackfill.retryAfter(1, 0, false))
+        assertNull(OfflineCommentBackfill.retryAfter(2, 0, false))
+        assertNull(OfflineCommentBackfill.retryAfter(2, 1, true))
+        assertNull(OfflineCommentBackfill.retryAfter(0, 1, false))
+    }
+
+    @Test fun aRevokedScanStopsImmediatelyAndKeepsRealDownloadEvents() {
+        val pending = OfflineCommentIngress<String>()
+        pending.offer("same", "download")
+        pending.offerIfAbsent("same", "scan")
+        pending.offerIfAbsent("new", "scan")
+        pending.offer("new", "download")
+        assertEquals(listOf("download", "download"), pending.take(true))
+        var active = true
+        val calls = mutableListOf<Any>()
+        val scan = OfflineCommentBackfill.visit(listOf("one","two","three"), { active }, { it.toString() }) {
+            calls.add(it)
+            active = false
+        }
+        assertEquals(listOf("one"), calls)
+        assertEquals(-1, scan.videos)
+        assertFalse(scan.scanning)
+    }
+
+    @Test fun newDownloadsJumpAheadOfDeepPagesWithoutStarvingOlderRequests() {
+        val source = OfflineCommentWorkPlan.Lane.SOURCE
+        var jobs = (0..64).map { job(it, first = true) }
+        val visited = hashSetOf<String>()
+        repeat(7) { turn ->
+            val window = OfflineCommentWorkPlan.window(jobs + job(80 + turn), source, 100)
+            assertEquals(job(80 + turn), window.first())
+            assertEquals(11, window.size)
+            visited += window.drop(1).map { it.key }
+            jobs = jobs.map { if (it in window) it.copy(lastRun = turn + 1L) else it }
+        }
+        assertEquals(65, visited.size)
+        assertEquals(65, OfflineCommentWorkPlan.window((0..64).map { job(it) }, source, 100).size)
+    }
+
     @Test fun differentVideosRunTogetherAndDuplicateCursorsRunOnce() {
         for (lane in OfflineCommentWorkPlan.Lane.values()) {
             val entered = java.util.concurrent.CountDownLatch(2)

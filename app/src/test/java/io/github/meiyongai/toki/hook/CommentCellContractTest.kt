@@ -13,12 +13,25 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35])
 class CommentCellContractTest {
+    class FoldingBody : TextView(RuntimeEnvironment.getApplication()) {
+        var folded = false
+        var full: CharSequence = ""
+        @JvmField var LLLLII: CharSequence = ""
+        fun getCollapsed(): Boolean = folded
+        fun getOriginalText(): CharSequence = full
+        fun collapse(complete: String) {
+            folded = true
+            full = complete
+            LLLLII = complete.take(9) + "… 查看更多"
+            text = LLLLII
+        }
+    }
     class Comment(val source: String)
     class Video(val aid: String)
     class Item(val comment: Comment)
     @Suppress("unused", "UNUSED_PARAMETER", "FunctionName")
     class Cell {
-        @JvmField val LLLF = TextView(RuntimeEnvironment.getApplication())
+        @JvmField val LLLF = FoldingBody()
         private var current: Comment? = null
         fun J6(): Comment? = current
         fun p6() = Video("video")
@@ -39,6 +52,7 @@ class CommentCellContractTest {
             override fun loadClass(name: String): Class<*> = when (name) {
                 "com.ss.android.ugc.aweme.commentv2.commentlist.powercell.BaseCommentCell" -> Cell::class.java
                 "X.0FFQ" -> Item::class.java
+                "X.0F8I" -> FoldingBody::class.java
                 "com.ss.android.ugc.aweme.feed.model.Aweme" -> Video::class.java
                 else -> super.loadClass(name)
             }
@@ -92,5 +106,37 @@ class CommentCellContractTest {
         assertFalse(adapter.render(cell, next, "预览", "完成"))
         assertFalse(adapter.render(cell, next, "预览", null))
         assertEquals("手动选择", cell.LLLF.text.toString())
+    }
+
+    @Test fun collapsedOriginalAndDelayedPartialUseCompleteNativeText() {
+        val adapter = contract()
+        val comment = Comment("long body ".repeat(180))
+        val cell = Cell()
+        cell.s7(Item(comment))
+        cell.LLLF.collapse(comment.source)
+        assertTrue(adapter.showing(cell, comment.source))
+        val first = "第一段译文".repeat(30)
+        assertTrue(adapter.render(cell, comment, null, first))
+        cell.LLLF.collapse(first)
+        assertTrue(adapter.showing(cell, first))
+        val done = first + "第二段"
+        assertTrue(adapter.render(cell, comment, first, done))
+        cell.LLLF.collapse(done)
+        assertTrue(adapter.showSource(cell, comment, done, comment.source))
+    }
+
+    @Test fun collapsedBodyRejectsSamePrefixAndStaleEditedText() {
+        val adapter = contract()
+        val comment = Comment("long body ".repeat(100))
+        val cell = Cell()
+        cell.s7(Item(comment))
+        cell.LLLF.collapse(comment.source)
+        assertFalse(adapter.showing(cell, comment.source + "edited"))
+        cell.LLLF.text = "manual choice"
+        assertFalse(adapter.showing(cell, comment.source))
+        assertFalse(adapter.render(cell, comment, comment.source, "late"))
+        cell.LLLF.text = cell.LLLF.LLLLII
+        cell.LLLF.folded = false
+        assertFalse(adapter.showing(cell, comment.source))
     }
 }

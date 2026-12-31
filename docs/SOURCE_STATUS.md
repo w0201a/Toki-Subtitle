@@ -1,8 +1,16 @@
 # Source and artifact status
 
+## 2.1.80 (200) · 2026-12-31
+
+[Release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.80) · [Tagged source](https://github.com/w0201a/Toki-Subtitle/tree/v2.1.80) · [SHA-256](../SHA256SUMS-2.1.80.txt) · [Release notes](../RELEASE_NOTES_2.1.80.md)
+
+Both variants passed compilation, packaging and signature checks. The public APK contains the verified compatibility module. The local Debug suite passed 2,055 tests with 4 skipped. Compose test classes ran in separate processes after timeouts in the shared process.
+
+One configured rootless device running TikTok 47.6.3 loaded build 200 after an in-place upgrade from 192. All 145 cleanup settings matched the requested and effective configuration. On the same device, two of three additional media tests passed. The system extractor returned no samples for the fragmented MP4 test. See the release notes for limitations and checks that still require a rooted device.
+
 ## 2.1.66 (186) · 2026-12-30
 
-[Release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [Tagged source](https://github.com/w0201a/Toki-Subtitle/tree/v2.1.66) · [SHA-256](../SHA256SUMS-2.1.66.txt) · [Release notes](../RELEASE_NOTES_2.1.66.md)
+[Release](https://github.com/w0201a/Toki-Subtitle/releases/tag/v2.1.66) · [Tagged source](https://github.com/w0201a/Toki-Subtitle/tree/v2.1.66) · [SHA-256](releases/SHA256SUMS-2.1.66.txt) · [Release notes](releases/RELEASE_NOTES_2.1.66.md)
 
 The stable release has one installable Universal APK, one checksum file and one release note. The Universal APK includes the modern entry and the isolated compatibility runtime. Rootless installations require [Toki LSPatch](https://github.com/w0201a/Toki-LSPatch/releases/latest). Rooted installations use LSPosed.
 

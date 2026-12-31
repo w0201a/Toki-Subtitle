@@ -107,7 +107,9 @@ class CommentMigrationIntegrityTest {
             repo.migrateLocalScope(scope,video);assertPartial(repo,video)
         }
         SQLiteDatabase.openDatabase(db.path,null,SQLiteDatabase.OPEN_READONLY).use { sql ->
-            assertEquals(5,sql.version)
+            // Version 6 also clears stale manual translation flags during open.
+            // The version-four checkpoint migration must therefore finish at 6.
+            assertEquals(6,sql.version)
             sql.rawQuery("SELECT stamp,errors FROM migration WHERE folder=?",arrayOf(folder.name)).use { c ->
                 assertTrue(c.moveToFirst());assertEquals("old-checkpoint",c.getString(0));assertEquals(1,c.getInt(1))
             }

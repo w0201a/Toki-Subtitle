@@ -9,7 +9,8 @@ import java.io.File
 internal object OfflineCommentArchive {
     data class Counts(val comments: Int, val replies: Int, val media: Int)
     data class Window(val snapshot: OfflineCommentData.Snapshot, val offset: Int, val next: Int?, val stored: Counts? = null,
-        val hasFirstPage: Boolean = false)
+        val hasFirstPage: Boolean = false, val lastMainCursor: Long = 0L,
+        val lastReplyCursors: Map<String, Long> = emptyMap(), val lastMainTotal: Long? = null)
     private val listeners = java.util.concurrent.CopyOnWriteArraySet<(String, String) -> Unit>()
     fun observe(listener: (String, String) -> Unit): AutoCloseable { listeners += listener; return AutoCloseable { listeners -= listener } }
     private fun changed(account: String, video: String) { listeners.forEach { try { it(account, video) } catch (_: Exception) { } } }
@@ -56,11 +57,19 @@ internal object OfflineCommentArchive {
         check(file.readBytes().contentEquals(bytes)){"Archive readback mismatch"}
     }
     @Synchronized fun saveModel(context:Context,account:String,video:String,text:String) {
-        require(text.toByteArray(Charsets.UTF_8).size<=4*1024*1024)
+        val bytes = text.toByteArray(Charsets.UTF_8)
+        require(bytes.size <= 4 * 1024 * 1024)
         val dir=folder(context,account,video);check(dir.isDirectory||dir.mkdirs())
-        val m=index(dir);m.put("account",account).put("video",video)
-        write(File(dir,"index.json"),m.toString().toByteArray(Charsets.UTF_8))
-        write(File(dir,"model.json"),text.toByteArray(Charsets.UTF_8))
+        val m=index(dir)
+        if (m.optString("account") != account || m.optString("video") != video) {
+            m.put("account", account).put("video", video)
+            write(File(dir,"index.json"),m.toString().toByteArray(Charsets.UTF_8))
+        }
+        // Startup and reconnect can enumerate the same library. Avoid two
+        // durable syncs per unchanged video, but repair a missing or changed file.
+        val file = File(dir, "model.json")
+        if (!file.isFile || file.length() != bytes.size.toLong() ||
+            !AtomicFile(file).openRead().use { it.readBytes() }.contentEquals(bytes)) write(file, bytes)
     }
     @Synchronized fun model(context:Context,account:String,video:String):String {
         return AtomicFile(File(folder(context,account,video),"model.json")).openRead().use{input->
@@ -113,8 +122,18 @@ internal object OfflineCommentArchive {
         val dir=folder(context,account,video);val manifest=index(dir)
         val name=pageKey(account,cursor,root)
         if(!manifest.getJSONObject("pages").has(name))return null
-        return CommentSnapshotCodec.decode(AtomicFile(File(dir,"$name.bin")).openRead().use{it.readBytes()})
-            .also{require(it.account==account&&it.video==video)}
+        return readPage(dir, name, account, video)
+    }
+    // Only an absent file is replaceable. Keep AtomicFile backup recovery, decode
+    // failures and account mismatches distinct from an evicted page.
+    private fun readPage(dir: File, name: String, account: String, video: String): OfflineCommentData.Snapshot? {
+        val file = File(dir, "$name.bin")
+        val bytes = try { AtomicFile(file).openRead().use { it.readBytes() } }
+        catch (missing: java.io.FileNotFoundException) {
+            if (file.exists() || File(dir, "$name.bin.bak").exists()) throw missing
+            return null
+        }
+        return CommentSnapshotCodec.decode(bytes).also { require(it.account == account && it.video == video) }
     }
     @Synchronized fun replyTotalsVerified(context: Context, account: String, video: String, cursor: Long, root: String = ""): Boolean =
         index(folder(context, account, video)).getJSONObject("pages").optJSONObject(pageKey(account, cursor, root))?.optInt("replyTotalsVersion") == 1
@@ -161,13 +180,31 @@ internal object OfflineCommentArchive {
     /** UI-only aggregate. Individual stored/server pages retain the bounded codec row limit. */
     @Synchronized fun display(context: Context, account: String, video: String, limit: Int): Window? =
         window(context, account, video, 0, limit, limit)
-    @Synchronized fun scoped(context: Context, account: String, video: String, quotas: OfflineCommentBudget.Quotas): Window? {
+    data class Inspection(val window: Window?, val missing: Page?)
+    // Only the repair worker may skip holes. Ordinary readers cannot
+    // accidentally treat the remaining pages as a complete snapshot.
+    fun inspect(context: Context, account: String, video: String, quotas: OfflineCommentBudget.Quotas): Inspection {
+        var hole: Page? = null
+        val window = scoped(context, account, video, quotas) { if (hole == null) hole = it }
+        return Inspection(window, hole)
+    }
+    @Synchronized fun scoped(context: Context, account: String, video: String, quotas: OfflineCommentBudget.Quotas,
+        onMissing: ((Page) -> Unit)? = null): Window? {
         val dir = folder(context, account, video); val manifest = index(dir); val pages = manifest.getJSONObject("pages")
         if (pages.length() == 0) return null
         val groups = pages.keys().asSequence().toList().groupBy { pages.getJSONObject(it).getString("root") }
             .mapValues { (_, names) -> names.sortedBy { pages.getJSONObject(it).getLong("cursor") } }
-        fun read(name: String): OfflineCommentData.Snapshot = CommentSnapshotCodec.decode(AtomicFile(File(dir, "$name.bin")).openRead().use { it.readBytes() })
-            .also { require(it.account == account && it.video == video) }
+        fun read(name: String): OfflineCommentData.Snapshot? {
+            readPage(dir, name, account, video)?.let { return it }
+            if (onMissing == null) throw java.io.FileNotFoundException("Indexed comment page missing")
+            val meta = pages.getJSONObject(name)
+            val page = Page(meta.getLong("cursor"), meta.getString("root"))
+            require(pageKey(account, page.cursor, page.root) == name)
+            onMissing(page)
+            return null
+        }
+        var firstSaved = false
+        var lastMainCursor = 0L
         val roots = linkedMapOf<String, OfflineCommentData.Row>(); val embedded = linkedMapOf<String, OfflineCommentData.Row>()
         val storedRoots = hashSetOf<String>(); val storedReplies = hashSetOf<String>(); val storedMedia = hashSetOf<String>()
         fun count(row: OfflineCommentData.Row) {
@@ -176,7 +213,11 @@ internal object OfflineCommentArchive {
         }
         var first: OfflineCommentData.Snapshot? = null; var last: OfflineCommentData.Snapshot? = null
         for (name in groups[""].orEmpty()) {
-            val page = read(name); if (first == null) first = page; last = page
+            val page = read(name) ?: continue
+            lastMainCursor = pages.getJSONObject(name).getLong("cursor")
+            if (lastMainCursor == 0L) firstSaved = true
+            if (first == null) first = page
+            last = page
             for (row in page.rows) {
                 count(row)
                 if (row.parentId.isBlank() && row.depth == 0 && (row.id in roots || roots.size < quotas.comments)) {
@@ -187,6 +228,7 @@ internal object OfflineCommentArchive {
         val base = first ?: return null
         val all = roots.values.toMutableList(); all.addAll(embedded.values)
         val cursors = mutableMapOf<String, OfflineCommentData.ReplyCursor>()
+        val lastReplyCursors = mutableMapOf<String, Long>()
         // Deduplicate before consuming a thread's quota. Embedded replies and overlapping server
         // pages refer to the same ids and must not steal slots from later unique replies.
         val admitted = quotas.select(all).filter { it.parentId.isNotBlank() }.associateByTo(linkedMapOf()) { it.id }
@@ -196,10 +238,11 @@ internal object OfflineCommentArchive {
         for ((root, names) in groups.filterKeys { it.isNotBlank() }) {
             var used = initial.threadCount(root)
             for (name in names) {
-                val page = normalizeReplyPage(read(name), root)
+                val page = normalizeReplyPage(read(name) ?: continue, root)
                 page.rows.forEach(::count)
                 if (root !in roots) continue
                 cursors[root] = OfflineCommentData.ReplyCursor(page.nextCursor, page.hasMore)
+                lastReplyCursors[root] = pages.getJSONObject(name).getLong("cursor")
                 for (row in page.rows) {
                     if (row.id in admitted) continue
                     if (admitted.size >= quotas.replies || used >= quotas.perThread) break
@@ -214,7 +257,7 @@ internal object OfflineCommentArchive {
             capturedAt = manifest.optLong("updated"), hasMore = last?.hasMore == true, nextCursor = last?.nextCursor,
             replyCursors = cursors, truncated = manifest.optString("state") != "complete" || manifest.optBoolean("limited")), 0, null,
             Counts(storedRoots.size, storedReplies.size, storedMedia.size),
-            hasFirstPage = pageKey(account, 0L, "") in groups[""].orEmpty())
+            hasFirstPage = firstSaved, lastMainCursor = lastMainCursor, lastReplyCursors = lastReplyCursors, lastMainTotal = last?.total)
     }
     data class TranslationWork(val page: OfflineCommentData.Snapshot, val row: OfflineCommentData.Row)
     @Synchronized fun selectedRows(context: Context, account: String, video: String, limit: Int = 2500, quotas: OfflineCommentBudget.Quotas? = null): List<OfflineCommentData.Row> {
@@ -232,22 +275,30 @@ internal object OfflineCommentArchive {
         quotas: OfflineCommentBudget.Quotas? = null, selected: List<OfflineCommentData.Row> = selectedRows(context, account, video, limit, quotas)): Page? {
         val missing = selected.filter { !it.mediaKnown || refreshMissing && it.media.any { asset -> OfflineCommentMediaStore.file(context, account, video, asset) == null } }.mapTo(hashSetOf()) { it.id }
         val dir = folder(context, account, video); val pages = index(dir).getJSONObject("pages")
-        if (missing.isEmpty() && pages.keys().asSequence().all { pages.getJSONObject(it).optInt("replyTotalsVersion") == 1 }) return null
-        val admittedRoots = selected.filter { it.parentId.isBlank() }.mapTo(hashSetOf()) { it.id }
+        // The worker already checked page integrity in inspect(). A reply page cannot
+        // establish a main row's reply count, but it can still repair missing media.
+        val admittedRoots by lazy(LazyThreadSafetyMode.NONE) {
+            selected.filter { it.parentId.isBlank() && it.depth == 0 }.mapTo(hashSetOf()) { it.id }
+        }
         for (name in pages.keys()) {
-            val page = CommentSnapshotCodec.decode(AtomicFile(File(dir, "$name.bin")).openRead().use { it.readBytes() })
             val metadata = pages.getJSONObject(name)
-            if (page.rows.any { it.id in missing } || metadata.optInt("replyTotalsVersion") != 1 &&
-                page.rows.any { it.id in admittedRoots && it.parentId.isBlank() }) return pages.getJSONObject(name).let { Page(it.getLong("cursor"), it.getString("root")) }
+            val root = metadata.getString("root")
+            val verifyRoots = root.isEmpty() && metadata.optInt("replyTotalsVersion") != 1
+            if (missing.isEmpty() && !verifyRoots) continue
+            val page = readPage(dir, name, account, video)
+                ?: throw java.io.FileNotFoundException("Indexed comment page missing")
+            if (page.rows.any { it.id in missing } || verifyRoots &&
+                page.rows.any { it.id in admittedRoots && it.parentId.isBlank() && it.depth == 0 })
+                return Page(metadata.getLong("cursor"), root)
         }
         return null
     }
     /** Null means no root archive. An empty selection can finish only if page zero is durable. */
     @Synchronized fun translationBatch(context: Context, account: String, video: String, target: String,
-        quotas: OfflineCommentBudget.Quotas): OfflineCommentData.Snapshot? {
+        quotas: OfflineCommentBudget.Quotas, offset: Int = 0): OfflineCommentData.Snapshot? {
         val snapshot = scoped(context, account, video, quotas)?.snapshot ?: return null
         val batch = OfflineCommentTranslationBatch
-        return snapshot.copy(rows = batch.pending(snapshot.rows, target, batch.SIZE))
+        return snapshot.copy(rows = batch.pending(snapshot.rows, target, batch.SIZE, offset))
     }
 
     @Synchronized fun nextTranslation(context: Context, account: String, video: String, target: String, limit: Int = 2500, quotas: OfflineCommentBudget.Quotas? = null): TranslationWork? {
@@ -351,6 +402,11 @@ internal object OfflineCommentArchive {
         detail: String, limit: Int?, limited: Boolean) {
         require(state in setOf("pending","fetching","translating","partial","complete","failed"))
         val dir=folder(context,account,video);check(dir.isDirectory||dir.mkdirs());val m=index(dir)
+        // save() already committed the page, timestamp and observer notification.
+        // An identical pending checkpoint must not cause another sync for every page.
+        if (limit != null && state == "pending" && m.opt("account") == account && m.opt("video") == video &&
+            m.opt("cacheLimit") == limit && m.opt("limited") == limited && m.opt("state") == state &&
+            m.opt("detail") == detail && m.optLong("updated") > 0L) return
         if (limit != null) m.put("cacheLimit", limit).put("limited", limited)
         m.put("account",account).put("video",video).put("state",state).put("detail",detail.take(160)).put("updated",System.currentTimeMillis())
         write(File(dir,"index.json"),m.toString().toByteArray(Charsets.UTF_8))
